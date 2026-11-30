@@ -75,8 +75,9 @@ class modeloprincipal:
                 cursor.close()
 
     def eliminar_datos_semanas_anteriores(self, semana_actual=None):
-        """Limpieza remota sobre Supabase (PostgreSQL).
-        Blanquea asignaciones en modymoi, mecanicos y borra registros de semanas estrictamente ANTERIORES (< semana_actual).
+        """Limpieza remota sobre Neon / PostgreSQL.
+        Blanquea asignaciones en modymoi, mecanicos, analistascalidad, depositomp y depositopt,
+        y borra registros de semanas estrictamente ANTERIORES (< semana_actual) en las tablas de finde y dotación.
         """
         cursor = None
         try:
@@ -115,6 +116,7 @@ class modeloprincipal:
                 """
                 UPDATE mecanicos
                 SET horario = '', 
+                    sector = '',
                     planta = ''
                 WHERE semana IS NOT NULL 
                   AND TRIM(CAST(semana AS TEXT)) != ''
@@ -129,7 +131,28 @@ class modeloprincipal:
                 (semana_num,),
             )
 
-            # 3. Eliminar asignaciones registradas del fin de semana para semanas anteriores (<)
+            # 3. Blanquear asignaciones en analistascalidad, depositomp y depositopt para semanas anteriores (<)
+            for tabla_semanal in ("analistascalidad", "depositomp", "depositopt"):
+                cursor.execute(
+                    f"""
+                    UPDATE {tabla_semanal}
+                    SET horario = '', 
+                        sector = '',
+                        planta = ''
+                    WHERE semana IS NOT NULL 
+                      AND TRIM(CAST(semana AS TEXT)) != ''
+                      AND (
+                        CASE 
+                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
+                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
+                          ELSE 0 
+                        END
+                      ) < %s
+                    """,
+                    (semana_num,),
+                )
+
+            # 4. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM modymoi_finde
@@ -145,7 +168,23 @@ class modeloprincipal:
                 (semana_num,),
             )
 
-            # 4. Eliminar limites de dotacion programada/teorica de semanas anteriores (<)
+            # 5. Eliminar asignaciones registradas del fin de semana en depositomp_finde para semanas anteriores (<)
+            cursor.execute(
+                """
+                DELETE FROM depositomp_finde
+                WHERE semana IS NOT NULL 
+                  AND (
+                    CASE 
+                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
+                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
+                      ELSE 0 
+                    END
+                  ) < %s
+                """,
+                (semana_num,),
+            )
+
+            # 6. Eliminar limites de dotacion programada/teorica de semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM dotacion_teorica_horarios
