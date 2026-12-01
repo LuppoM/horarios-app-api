@@ -108,15 +108,44 @@ class ModeloDepositoMPWeb:
         return self._cache_turnos.get(str(tipo_horario).upper().strip(), [])
 
     def obtener_operarios_disponibles(self, semana):
+        """Combobox SEMANA: operarios de depositomp sin asignación en la semana actual."""
         cursor = self.conexion_db.cursor()
         try:
             sem_val = int(semana) if str(semana).isdigit() else semana
             cursor.execute("""
                 SELECT id, operario
                 FROM depositomp
-                WHERE semana = %s AND operario IS NOT NULL AND TRIM(operario) != ''
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) != ''
+                  AND (
+                      semana IS DISTINCT FROM %s
+                      OR horario IS NULL
+                      OR TRIM(horario) = ''
+                  )
                 ORDER BY operario ASC;
             """, (sem_val,))
+            filas = cursor.fetchall()
+            return [
+                [f[0], f[1]] if not isinstance(f, dict) else [f["id"], f["operario"]]
+                for f in filas
+            ]
+        finally:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+
+    def obtener_operarios_finde(self):
+        """Combobox FIN DE SEMANA: todo el padrón de depositomp sin filtrar por semana."""
+        cursor = self.conexion_db.cursor()
+        try:
+            cursor.execute("""
+                SELECT id, operario
+                FROM depositomp
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) != ''
+                ORDER BY operario ASC;
+            """)
             filas = cursor.fetchall()
             return [
                 [f[0], f[1]] if not isinstance(f, dict) else [f["id"], f["operario"]]
@@ -188,7 +217,7 @@ class ModeloDepositoMPWeb:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
 
-            cursor.execute("UPDATE depositomp SET horario = NULL, sector = NULL WHERE semana = %s;", (sem_val,))
+            cursor.execute("UPDATE depositomp SET horario = NULL, sector = NULL, planta = NULL WHERE semana = %s;", (sem_val,))
             cursor.execute("DELETE FROM depositomp_finde WHERE semana = %s;", (sem_val,))
 
             for item in (registros or []):
