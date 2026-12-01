@@ -107,36 +107,8 @@ class ModeloDepositoMPWeb:
 
         return self._cache_turnos.get(str(tipo_horario).upper().strip(), [])
 
-    def obtener_operarios_disponibles(self, semana):
-        """Combobox SEMANA: operarios de depositomp sin asignación en la semana actual."""
-        cursor = self.conexion_db.cursor()
-        try:
-            sem_val = int(semana) if str(semana).isdigit() else semana
-            cursor.execute("""
-                SELECT id, operario
-                FROM depositomp
-                WHERE operario IS NOT NULL
-                  AND TRIM(operario) != ''
-                  AND (
-                      semana IS DISTINCT FROM %s
-                      OR horario IS NULL
-                      OR TRIM(horario) = ''
-                  )
-                ORDER BY operario ASC;
-            """, (sem_val,))
-            filas = cursor.fetchall()
-            return [
-                [f[0], f[1]] if not isinstance(f, dict) else [f["id"], f["operario"]]
-                for f in filas
-            ]
-        finally:
-            try:
-                cursor.close()
-            except Exception:
-                pass
-
-    def obtener_operarios_finde(self):
-        """Combobox FIN DE SEMANA: todo el padrón de depositomp sin filtrar por semana."""
+    def obtener_operarios_disponibles(self, semana=None):
+        """Trae los 7 operarios del padrón de depositomp sin filtrar por semana."""
         cursor = self.conexion_db.cursor()
         try:
             cursor.execute("""
