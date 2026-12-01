@@ -26,6 +26,7 @@ class ModeloDepositoPTWeb:
         except Exception as e:
             print(f"Error al obtener sectores de DEPOSITOPT: {e}")
             return []
+        
 
     def obtener_turnos_por_tipo(self, tipo_horario):
         """Busca en tipohorario los turnos asociados al tipo de horario (con caché)."""
