@@ -6,6 +6,56 @@ class ModeloAnalistasCalidadWeb:
     def __init__(self):
         self.conexion_db = conexion.obtener_conexion()
         self._cache_turnos = None
+        self._cache_plantas_sector = None
+
+    def _obtener_mapa_plantas_sector(self):
+        """Devuelve un dict {nombre_sector_upper: planta_real} desde la tabla sectores."""
+        if self._cache_plantas_sector is not None:
+            return self._cache_plantas_sector
+
+        mapa = {}
+        cursor = self.conexion_db.cursor()
+        try:
+            cursor.execute("""
+                SELECT nombre_sector, planta
+                FROM sectores
+                WHERE nombre_sector IS NOT NULL
+            """)
+            for row in cursor.fetchall():
+                sec = row["nombre_sector"] if isinstance(row, dict) else row[0]
+                pla = row["planta"] if isinstance(row, dict) else row[1]
+                if sec:
+                    mapa[str(sec).strip().upper()] = str(pla or "").strip()
+        except Exception as e:
+            print(f"Error al consultar plantas de sectores: {e}")
+        finally:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+
+        self._cache_plantas_sector = mapa
+        return self._cache_plantas_sector
+
+    def _resolver_planta_sector(self, sector, planta_guardada=None):
+        """Obtiene la planta asociada al sector desde la tabla sectores."""
+        sec_limpio = str(sector or "").strip()
+        sec_upper = sec_limpio.upper()
+
+        mapa = self._obtener_mapa_plantas_sector()
+        if sec_upper in mapa and mapa[sec_upper]:
+            return mapa[sec_upper]
+
+        if planta_guardada:
+            pla_limpia = str(planta_guardada).strip()
+            if pla_limpia and pla_limpia.upper() != sec_upper:
+                return pla_limpia
+
+        if "CHOCOLATE" in sec_upper:
+            return "Chocolate"
+        if "GOLOSINA" in sec_upper:
+            return "Golosinas"
+        return ""
 
     def obtener_sectores_area(self):
         """Obtiene los sectores de CALIDAD desde la tabla sectores."""
@@ -27,7 +77,10 @@ class ModeloAnalistasCalidadWeb:
             print(f"Error al obtener sectores de CALIDAD: {e}")
             return []
         finally:
-            cursor.close()
+            try:
+                cursor.close()
+            except Exception:
+                pass
 
     def obtener_turnos_por_tipo(self, tipo_horario):
         """Busca en tipohorario los turnos asociados al tipo de horario (con caché)."""
@@ -45,7 +98,10 @@ class ModeloAnalistasCalidadWeb:
             except Exception as e:
                 print(f"Error al obtener turnos por tipo: {e}")
             finally:
-                cursor.close()
+                try:
+                    cursor.close()
+                except Exception:
+                    pass
 
         return self._cache_turnos.get(str(tipo_horario).upper().strip(), [])
 
@@ -60,51 +116,89 @@ class ModeloAnalistasCalidadWeb:
                 for f in filas
             ]
         finally:
-            cursor.close()
+            try:
+                cursor.close()
+            except Exception:
+                pass
 
     def obtener_asignaciones_semana(self, semana):
         cursor = self.conexion_db.cursor()
         try:
             sem_val = int(semana) if str(semana).isdigit() else semana
             cursor.execute("""
-                SELECT id, operario, horario, COALESCE(NULLIF(TRIM(sector), ''), planta) AS sector_asig
+                SELECT id, operario, horario, COALESCE(NULLIF(TRIM(sector), ''), planta) AS sector_asig, planta
                 FROM analistascalidad
                 WHERE semana = %s AND horario IS NOT NULL AND TRIM(horario) != ''
                 ORDER BY horario ASC, operario ASC;
             """, (sem_val,))
             filas = cursor.fetchall()
-            return [
-                [f["id"], f["operario"], f["horario"], f["sector_asig"]]
-                if isinstance(f, dict) else [f[0], f[1], f[2], f[3]]
-                for f in filas
-            ]
+
+            resultado = []
+            for f in filas:
+                if isinstance(f, dict):
+                    sec_val = f["sector_asig"]
+                    pla_val = self._resolver_planta_sector(sec_val, f.get("planta"))
+                    resultado.append([f["id"], f["operario"], f["horario"], sec_val, pla_val])
+                else:
+                    sec_val = f[3]
+                    pla_guardada = f[4] if len(f) > 4 else None
+                    pla_val = self._resolver_planta_sector(sec_val, pla_guardada)
+                    resultado.append([f[0], f[1], f[2], sec_val, pla_val])
+
+            return resultado
         finally:
-            cursor.close()
+            try:
+                cursor.close()
+            except Exception:
+                pass
 
     def guardar_asignaciones_analistas(self, semana, registros):
         """registros: [[id_operario, operario, turno, sector], ...]"""
         cursor = self.conexion_db.cursor()
+        sem_val = int(semana) if str(semana).isdigit() else semana
+
         try:
-            sem_val = int(semana) if str(semana).isdigit() else semana
+            if hasattr(self.conexion_db, "rollback"):
+                self.conexion_db.rollback()
 
             cursor.execute(
                 "UPDATE analistascalidad SET horario = NULL, sector = NULL, planta = NULL WHERE semana = %s;",
                 (sem_val,)
             )
 
-            for id_op, _, turno, sector in registros:
+            for item in (registros or []):
+                if not item or len(item) < 4:
+                    continue
+                id_op, _, turno, sector = item[0], item[1], item[2], item[3]
+                if not id_op:
+                    continue
+
+                id_op_val = int(id_op) if str(id_op).strip().isdigit() else id_op
+                sector_limpio = str(sector or "").strip()
+                turno_limpio = str(turno or "").strip()
+                planta_resuelta = self._resolver_planta_sector(sector_limpio)
+
                 cursor.execute("""
                     UPDATE analistascalidad
                     SET horario = %s, sector = %s, planta = %s, semana = %s
                     WHERE id = %s;
-                """, (turno, sector, sector, sem_val, id_op))
+                """, (turno_limpio, sector_limpio, planta_resuelta, sem_val, id_op_val))
 
             self.conexion_db.commit()
-        except Exception:
-            self.conexion_db.rollback()
-            raise
+        except Exception as e:
+            if hasattr(self.conexion_db, "rollback"):
+                try:
+                    self.conexion_db.rollback()
+                except Exception:
+                    pass
+            detalle = str(e).strip() or repr(e)
+            print(f"Error en guardar_asignaciones_analistas: {detalle}")
+            raise RuntimeError(detalle) from e
         finally:
-            cursor.close()
+            try:
+                cursor.close()
+            except Exception:
+                pass
 
     def cerrar_conexion(self):
         if hasattr(self, 'conexion_db') and self.conexion_db:
