@@ -148,4 +148,26 @@
             window.ocultarRelojito();
         }
     });
+    function normalizarRangoHorarioGlobal(valor) {
+    const raw = String(valor || "").trim();
+    if (!raw) return "";
+
+    const matches = raw.match(/\b(\d{1,2})(?::(\d{2}))?\b/g);
+    if (matches && matches.length >= 2) {
+        const formatearHora = (token) => {
+            const partes = token.split(":");
+            const hh = Math.min(23, Math.max(0, parseInt(partes[0], 10)));
+            const mm = partes[1] ? Math.min(59, Math.max(0, parseInt(partes[1], 10))) : 0;
+            return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+        };
+        return `${formatearHora(matches[0])} a ${formatearHora(matches[1])}`;
+    }
+    return raw;
+}
+
+document.addEventListener("focusout", (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains("input-horario-individual")) {
+        e.target.value = normalizarRangoHorarioGlobal(e.target.value);
+    }
+});
 })();
