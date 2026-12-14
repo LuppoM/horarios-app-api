@@ -7,6 +7,63 @@
     <link rel="icon" type="image/x-icon" href="/static/icono.ico">
     <link rel="stylesheet" href="/archivos/mecanicosvista.css?v=3">
     <script src="/archivos/relojespera.js" defer></script>
+    <style>
+        .seccion-bloque {
+            padding: 10px 16px 6px 16px;
+        }
+        .seccion-titulo {
+            font-size: 11pt;
+            font-weight: bold;
+            color: #004080;
+            border-bottom: 2px solid #004080;
+            padding-bottom: 4px;
+            margin: 6px 0 12px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }
+        .seccion-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+            gap: 14px;
+            align-items: start;
+        }
+        .seccion-grid .card-carga {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box;
+            margin: 0 !important;
+        }
+        .fila-operario-finde {
+            display: flex !important;
+            align-items: center;
+            gap: 6px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .fila-operario-finde .input-id-box {
+            width: 34px !important;
+            min-width: 34px !important;
+            flex-shrink: 0;
+            text-align: center;
+        }
+        .fila-operario-finde .select-operario-mecanico {
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            width: auto !important;
+        }
+        .fila-operario-finde .input-horario-individual {
+            width: 105px !important;
+            min-width: 105px !important;
+            flex-shrink: 0;
+            text-align: center;
+            padding: 3px 4px;
+            box-sizing: border-box;
+        }
+        .fila-operario-finde .btn-eliminar-op {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+    </style>
 </head>
 <body>
 
@@ -19,8 +76,8 @@
         <input type="text" id="inputSemana" class="semana-input" readonly>
     </div>
 
-    <!-- Contenedor dinámico de sectores desde la BD -->
-    <div id="gridContenedor" class="plantas-container grid-sectores"></div>
+    <!-- Contenedor dinámico dividido en Semana y Fin de Semana -->
+    <div id="gridContenedor"></div>
 
     <script>
         let datosGlobales = {};
@@ -105,7 +162,6 @@
             const plaNorm = normalizarTexto(plantaSector);
             const secNorm = normalizarTexto(nombreSector);
 
-            // Evita mezclar sectores de fin de semana con los semanales de la misma planta
             const destEsFinde = destNorm.includes("fin de semana");
             const secEsFinde = secNorm.includes("fin de semana");
             if (destEsFinde !== secEsFinde) {
@@ -122,6 +178,68 @@
                 return destNorm.includes("chocolat") && (secNorm.includes("chocolat") || plaNorm.includes("chocolat"));
             }
             return destNorm === secNorm || destNorm === plaNorm;
+        }
+
+        function crearTarjetaSector(secObj, idx, bloquesCreados) {
+            const nombreSector = String(secObj.sector || "").trim();
+            const plantaSector = String(secObj.planta || nombreSector).trim();
+            const turnos = Array.isArray(secObj.turnos) ? secObj.turnos : [];
+            const esFinde = esSectorFinde(nombreSector);
+
+            const card = document.createElement('div');
+            card.className = "card-carga sector-card";
+            card.innerHTML = `<h3 class="card-titulo">${escaparHtml(nombreSector)}</h3>`;
+
+            let datalistId = "";
+            if (esFinde) {
+                datalistId = `dl_horarios_mec_${idx}`;
+                const datalist = document.createElement('datalist');
+                datalist.id = datalistId;
+                turnos.forEach(t => {
+                    const tLimpio = String(t || "").trim();
+                    if (tLimpio) {
+                        const opt = document.createElement('option');
+                        opt.value = tLimpio;
+                        datalist.appendChild(opt);
+                    }
+                });
+                card.appendChild(datalist);
+            }
+
+            turnos.forEach(horario => {
+                const turnoLimpio = String(horario || "").trim();
+                if (!turnoLimpio) return;
+
+                const idContRows = `container_${limpiarId(nombreSector)}_${limpiarId(turnoLimpio)}`;
+
+                const blockDiv = document.createElement('div');
+                blockDiv.className = "horario-block turno-box";
+                blockDiv.dataset.horario = turnoLimpio;
+                blockDiv.dataset.planta = plantaSector;
+                blockDiv.dataset.sector = nombreSector;
+                if (datalistId) {
+                    blockDiv.dataset.datalistId = datalistId;
+                }
+
+                blockDiv.innerHTML = `
+                    <div class="horario-header">
+                        <strong>Horario: ${escaparHtml(turnoLimpio)}</strong>
+                        <button type="button" class="btn-agregar-op" onclick="agregarFilaOperario('${idContRows}')">+ Agregar operario</button>
+                    </div>
+                    <div class="rows-container filas-container" id="${idContRows}"></div>
+                `;
+
+                card.appendChild(blockDiv);
+                bloquesCreados.push({
+                    idContRows,
+                    turnoLimpio,
+                    plantaSector,
+                    nombreSector,
+                    esFinde
+                });
+            });
+
+            return card;
         }
 
         function renderizarUI() {
@@ -145,70 +263,42 @@
             });
 
             const bloquesCreados = [];
+            const sectoresSemana = sectores.filter(s => !esSectorFinde(s.sector));
+            const sectoresFinde = sectores.filter(s => esSectorFinde(s.sector));
 
-            sectores.forEach((secObj, idx) => {
-                const nombreSector = String(secObj.sector || "").trim();
-                const plantaSector = String(secObj.planta || nombreSector).trim();
-                const turnos = Array.isArray(secObj.turnos) ? secObj.turnos : [];
-                const esFinde = esSectorFinde(nombreSector);
+            // Bloque 1: Semana (Lunes a Viernes)
+            if (sectoresSemana.length > 0) {
+                const secWrap = document.createElement('div');
+                secWrap.className = "seccion-bloque";
+                secWrap.innerHTML = `<div class="seccion-titulo">Horarios Semana (Lunes a Viernes)</div>`;
+                const subGrid = document.createElement('div');
+                subGrid.className = "seccion-grid";
 
-                const card = document.createElement('div');
-                card.className = "card-carga sector-card";
-                card.innerHTML = `<h3 class="card-titulo">${escaparHtml(nombreSector)}</h3>`;
-
-                let datalistId = "";
-                if (esFinde) {
-                    datalistId = `dl_horarios_mec_${idx}`;
-                    const datalist = document.createElement('datalist');
-                    datalist.id = datalistId;
-                    turnos.forEach(t => {
-                        const tLimpio = String(t || "").trim();
-                        if (tLimpio) {
-                            const opt = document.createElement('option');
-                            opt.value = tLimpio;
-                            datalist.appendChild(opt);
-                        }
-                    });
-                    card.appendChild(datalist);
-                }
-
-                turnos.forEach(horario => {
-                    const turnoLimpio = String(horario || "").trim();
-                    if (!turnoLimpio) return;
-
-                    const idContRows = `container_${limpiarId(nombreSector)}_${limpiarId(turnoLimpio)}`;
-
-                    const blockDiv = document.createElement('div');
-                    blockDiv.className = "horario-block turno-box";
-                    blockDiv.dataset.horario = turnoLimpio;
-                    blockDiv.dataset.planta = plantaSector;
-                    blockDiv.dataset.sector = nombreSector;
-                    if (datalistId) {
-                        blockDiv.dataset.datalistId = datalistId;
-                    }
-
-                    blockDiv.innerHTML = `
-                        <div class="horario-header">
-                            <strong>Horario: ${escaparHtml(turnoLimpio)}</strong>
-                            <button type="button" class="btn-agregar-op" onclick="agregarFilaOperario('${idContRows}')">+ Agregar operario</button>
-                        </div>
-                        <div class="rows-container filas-container" id="${idContRows}"></div>
-                    `;
-
-                    card.appendChild(blockDiv);
-                    bloquesCreados.push({
-                        idContRows,
-                        turnoLimpio,
-                        plantaSector,
-                        nombreSector,
-                        esFinde
-                    });
+                sectoresSemana.forEach((secObj, idx) => {
+                    subGrid.appendChild(crearTarjetaSector(secObj, `sem_${idx}`, bloquesCreados));
                 });
 
-                grid.appendChild(card);
-            });
+                secWrap.appendChild(subGrid);
+                grid.appendChild(secWrap);
+            }
 
-            // Cargar cada asignación en su bloque correspondiente (incluyendo horarios custom en finde)
+            // Bloque 2: Fin de Semana
+            if (sectoresFinde.length > 0) {
+                const secWrapFinde = document.createElement('div');
+                secWrapFinde.className = "seccion-bloque";
+                secWrapFinde.innerHTML = `<div class="seccion-titulo">Horarios Fin de Semana</div>`;
+                const subGridFinde = document.createElement('div');
+                subGridFinde.className = "seccion-grid";
+
+                sectoresFinde.forEach((secObj, idx) => {
+                    subGridFinde.appendChild(crearTarjetaSector(secObj, `fin_${idx}`, bloquesCreados));
+                });
+
+                secWrapFinde.appendChild(subGridFinde);
+                grid.appendChild(secWrapFinde);
+            }
+
+            // Cargar asignaciones en sus bloques
             asignados.forEach(a => {
                 const idAsig = a[0];
                 const opAsig = a[1];
@@ -220,13 +310,11 @@
 
                 if (!destino || !horAsig) return;
 
-                // 1. Buscar coincidencia exacta de sector + horario
                 let bloqueDestino = bloquesCreados.find(b =>
                     normalizarHorario(b.turnoLimpio) === horNorm &&
                     coincidePlantaOSector(destino, b.plantaSector, b.nombreSector)
                 );
 
-                // 2. Si es finde y tiene horario editado a mano que no coincide con una caja fija, lo ubicamos en la 1ra caja del sector
                 if (!bloqueDestino && esSectorFinde(destino)) {
                     bloqueDestino = bloquesCreados.find(b =>
                         b.esFinde && coincidePlantaOSector(destino, b.plantaSector, b.nombreSector)
@@ -285,16 +373,6 @@
             }
         }
 
-        function actualizarOpcionesSelects() {
-            document.querySelectorAll('.fila-operario').forEach(fila => {
-                const inputId = fila.querySelector('.input-id-box');
-                const selectOp = fila.querySelector('.select-operario-mecanico');
-                if (inputId && selectOp) {
-                    poblarSelectMecanico(selectOp, inputId);
-                }
-            });
-        }
-
         function agregarFilaOperario(idContRows, idVal = "", nombreVal = "", horarioPersonalizado = "") {
             const container = document.getElementById(idContRows);
             if (!container) return;
@@ -345,8 +423,6 @@
                 if (datalistId) {
                     inputHorario.setAttribute('list', datalistId);
                 }
-                inputHorario.style.width = "115px";
-                inputHorario.style.textAlign = "center";
                 filaDiv.appendChild(inputHorario);
             }
 
