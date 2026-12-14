@@ -24,6 +24,10 @@
         let datosGlobales = {};
         let semanaActualGlobal = "";
 
+        function esSectorFinde(nombreSector) {
+            return nombreSector.toUpperCase().includes("FIN DE SEMANA");
+        }
+
         async function init() {
             await cargarDatos();
         }
@@ -53,21 +57,38 @@
                 return;
             }
 
-            datosGlobales.sectores.forEach(secObj => {
+            datosGlobales.sectores.forEach((secObj, idx) => {
                 const sector = secObj.sector;
+                const esFinde = esSectorFinde(sector);
                 const card = document.createElement('div');
                 card.className = "sector-card";
                 card.innerHTML = `<h3>${sector}</h3>`;
 
+                let datalistId = "";
+                if (esFinde) {
+                    datalistId = `dl_horarios_${idx}`;
+                    const datalist = document.createElement('datalist');
+                    datalist.id = datalistId;
+                    (secObj.turnos || []).forEach(t => {
+                        const opt = document.createElement('option');
+                        opt.value = t;
+                        datalist.appendChild(opt);
+                    });
+                    card.appendChild(datalist);
+                }
+
                 secObj.turnos.forEach(turno => {
                     const turnoBox = document.createElement('div');
                     turnoBox.className = "turno-box";
+                    if (datalistId) {
+                        turnoBox.setAttribute('data-datalist-id', datalistId);
+                    }
 
                     turnoBox.innerHTML = `
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <h4>Horario: ${turno}</h4>
                             <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px;" 
-                                onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '')">
+                                onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '', '${turno.replace(/'/g, "\\'")}')">
                                 + Agregar operario
                             </button>
                         </div>
@@ -82,19 +103,33 @@
             if (datosGlobales.asignados) {
                 datosGlobales.asignados.forEach(([id_val, operario, horario, sector]) => {
                     if (sector && horario) {
-                        agregarFila(sector, horario, id_val, operario);
+                        agregarFila(sector, horario, id_val, operario, horario);
                     }
                 });
             }
+
             actualizarOpcionesSelects();
         }
 
-        function agregarFila(sector, turno, idVal = "", operarioVal = "") {
-            const container = document.getElementById(`filas_${sector}_${turno}`);
+        function agregarFila(sector, turnoCaja, idVal = "", operarioVal = "", horarioPersonalizado = "") {
+            let container = document.getElementById(`filas_${sector}_${turnoCaja}`);
+
+            if (!container && esSectorFinde(sector)) {
+                const cards = Array.from(document.querySelectorAll('.sector-card'));
+                const cardSector = cards.find(c => c.querySelector('h3').textContent.trim() === sector.trim());
+                if (cardSector) {
+                    container = cardSector.querySelector('.filas-container');
+                }
+            }
+
             if (!container) return;
 
+            const esFinde = esSectorFinde(sector);
+            const turnoBox = container.closest('.turno-box');
+            const datalistId = turnoBox ? turnoBox.getAttribute('data-datalist-id') : "";
+
             const filaDiv = document.createElement('div');
-            filaDiv.className = "fila-operario";
+            filaDiv.className = esFinde ? "fila-operario fila-operario-finde" : "fila-operario";
 
             const inputId = document.createElement('input');
             inputId.type = "text";
@@ -113,68 +148,72 @@
                 const disponibles = datosGlobales.operarios_disponibles || [];
                 const encontrada = disponibles.find(item => (item[1] || "").trim() === nombreSel);
                 inputId.value = encontrada ? encontrada[0] : "";
-
-                actualizarOpcionesSelects();
-            };
-
-            const btnDel = document.createElement('button');
-            btnDel.className = "btn-eliminar";
-            btnDel.textContent = "Eliminar";
-            btnDel.onclick = () => {
-                filaDiv.remove();
-                actualizarOpcionesSelects();
             };
 
             filaDiv.appendChild(inputId);
             filaDiv.appendChild(selectOp);
+
+            if (esFinde) {
+                const inputHorario = document.createElement('input');
+                inputHorario.type = "text";
+                inputHorario.className = "input-horario-individual";
+                inputHorario.value = (horarioPersonalizado || turnoCaja || "").trim();
+                inputHorario.placeholder = "Horario";
+                if (datalistId) {
+                    inputHorario.setAttribute('list', datalistId);
+                }
+                inputHorario.style.width = "115px";
+                inputHorario.style.textAlign = "center";
+                filaDiv.appendChild(inputHorario);
+            }
+
+            const btnDel = document.createElement('button');
+            btnDel.className = "btn-eliminar";
+            btnDel.textContent = "Eliminar";
+            btnDel.onclick = () => filaDiv.remove();
+
             filaDiv.appendChild(btnDel);
 
             container.appendChild(filaDiv);
-            actualizarOpcionesSelects();
+            poblarSelect(selectOp, operarioVal);
+        }
 
-            if (operarioVal) {
-                selectOp.value = operarioVal.trim();
+        function poblarSelect(selectOp, valorInicial = "") {
+            const valorActual = (selectOp.value || valorInicial || selectOp.getAttribute('data-operario-inicial') || '').trim();
+            selectOp.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
+
+            const libres = datosGlobales.operarios_disponibles || [];
+            let encontrado = false;
+
+            libres.forEach(item => {
+                const nombre = (item[1] || "").trim();
+                if (!nombre) return;
+                const opt = document.createElement('option');
+                opt.value = nombre;
+                opt.textContent = nombre;
+                if (nombre === valorActual) {
+                    opt.selected = true;
+                    encontrado = true;
+                }
+                selectOp.appendChild(opt);
+            });
+
+            if (valorActual && !encontrado) {
+                const opt = document.createElement('option');
+                opt.value = valorActual;
+                opt.textContent = valorActual;
+                opt.selected = true;
+                selectOp.appendChild(opt);
+            }
+
+            if (valorActual) {
+                selectOp.value = valorActual;
             }
         }
 
         function actualizarOpcionesSelects() {
-            const seleccionados = new Set();
             document.querySelectorAll('.fila-operario select').forEach(sel => {
-                const val = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
-                if (val) seleccionados.add(val);
-            });
-
-            const libres = datosGlobales.operarios_disponibles || [];
-
-            document.querySelectorAll('.fila-operario select').forEach(sel => {
-                const valorActual = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
-                sel.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
-                let encontrado = false;
-
-                libres.forEach(item => {
-                    const nombre = (item[1] || "").trim();
-                    if (!nombre) return;
-                    if (!seleccionados.has(nombre) || nombre === valorActual) {
-                        const opt = document.createElement('option');
-                        opt.value = nombre;
-                        opt.textContent = nombre;
-                        if (nombre === valorActual) {
-                            opt.selected = true;
-                            encontrado = true;
-                        }
-                        sel.appendChild(opt);
-                    }
-                });
-
-                if (valorActual && !encontrado) {
-                    const opt = document.createElement('option');
-                    opt.value = valorActual;
-                    opt.textContent = valorActual;
-                    opt.selected = true;
-                    sel.appendChild(opt);
-                }
-
-                if (valorActual) sel.value = valorActual;
+                poblarSelect(sel);
             });
         }
 
@@ -183,13 +222,20 @@
 
             document.querySelectorAll('.sector-card').forEach(card => {
                 const sector = card.querySelector('h3').textContent.trim();
+                const esFinde = esSectorFinde(sector);
+
                 card.querySelectorAll('.turno-box').forEach(box => {
-                    const turno = box.querySelector('h4').textContent.replace('Horario:', '').trim();
+                    const turnoCaja = box.querySelector('h4').textContent.replace('Horario:', '').trim();
+
                     box.querySelectorAll('.fila-operario').forEach(fila => {
-                        const idVal = fila.querySelector('input').value;
+                        const idVal = fila.querySelector('input[readonly]').value;
                         const opNombre = fila.querySelector('select').value;
-                        if (idVal && opNombre) {
-                            registros.push([parseInt(idVal), opNombre, turno, sector]);
+                        const horarioFinal = esFinde
+                            ? fila.querySelector('.input-horario-individual').value.trim()
+                            : turnoCaja;
+
+                        if (idVal && opNombre && horarioFinal) {
+                            registros.push([parseInt(idVal), opNombre, horarioFinal, sector]);
                         }
                     });
                 });
