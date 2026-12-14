@@ -38,18 +38,20 @@ class ModeloAnalistasCalidadWeb:
         return self._cache_plantas_sector
 
     def _resolver_planta_sector(self, sector, planta_guardada=None):
-        """Obtiene la planta asociada al sector desde la tabla sectores."""
+        """Obtiene la planta asociada al sector (Chocolate / Golosinas) evitando repetir el sector."""
+        if planta_guardada:
+            pla_limpia = str(planta_guardada).strip()
+            if pla_limpia and "CALIDAD" not in pla_limpia.upper():
+                return pla_limpia
+
         sec_limpio = str(sector or "").strip()
         sec_upper = sec_limpio.upper()
 
         mapa = self._obtener_mapa_plantas_sector()
         if sec_upper in mapa and mapa[sec_upper]:
-            return mapa[sec_upper]
-
-        if planta_guardada:
-            pla_limpia = str(planta_guardada).strip()
-            if pla_limpia and pla_limpia.upper() != sec_upper:
-                return pla_limpia
+            pla_bd = mapa[sec_upper]
+            if "CALIDAD" not in pla_bd.upper():
+                return pla_bd
 
         if "CHOCOLATE" in sec_upper:
             return "Chocolate"
@@ -105,11 +107,17 @@ class ModeloAnalistasCalidadWeb:
 
         return self._cache_turnos.get(str(tipo_horario).upper().strip(), [])
 
-    def obtener_analistas_disponibles(self):
-        """Obtiene el listado completo de analistas desde analistascalidad."""
+    def obtener_analistas_disponibles(self, semana=None):
+        """Obtiene el listado completo de analistas desde analistascalidad sin filtrar por semana."""
         cursor = self.conexion_db.cursor()
         try:
-            cursor.execute("SELECT id, operario FROM analistascalidad ORDER BY operario ASC;")
+            cursor.execute("""
+                SELECT id, operario
+                FROM analistascalidad
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) != ''
+                ORDER BY operario ASC;
+            """)
             filas = cursor.fetchall()
             return [
                 [f[0], f[1]] if not isinstance(f, dict) else [f["id"], f["operario"]]
@@ -125,20 +133,41 @@ class ModeloAnalistasCalidadWeb:
         cursor = self.conexion_db.cursor()
         try:
             sem_val = int(semana) if str(semana).isdigit() else semana
+
+            # 1. Traer semana desde analistascalidad
             cursor.execute("""
                 SELECT id, operario, horario, COALESCE(NULLIF(TRIM(sector), ''), planta) AS sector_asig, planta
                 FROM analistascalidad
                 WHERE semana = %s AND horario IS NOT NULL AND TRIM(horario) != ''
                 ORDER BY horario ASC, operario ASC;
             """, (sem_val,))
-            filas = cursor.fetchall()
+            filas_semana = cursor.fetchall()
 
             resultado = []
-            for f in filas:
+            for f in filas_semana:
                 if isinstance(f, dict):
                     sec_val = f["sector_asig"]
                     pla_val = self._resolver_planta_sector(sec_val, f.get("planta"))
                     resultado.append([f["id"], f["operario"], f["horario"], sec_val, pla_val])
+                else:
+                    sec_val = f[3]
+                    pla_guardada = f[4] if len(f) > 4 else None
+                    pla_val = self._resolver_planta_sector(sec_val, pla_guardada)
+                    resultado.append([f[0], f[1], f[2], sec_val, pla_val])
+
+            # 2. Traer finde desde analistascalidad_finde
+            cursor.execute("""
+                SELECT operario_id, operario, turno, sector, COALESCE(planta, '') AS planta
+                FROM analistascalidad_finde
+                WHERE semana = %s
+            """, (sem_val,))
+            filas_finde = cursor.fetchall()
+
+            for f in filas_finde:
+                if isinstance(f, dict):
+                    sec_val = f["sector"]
+                    pla_val = self._resolver_planta_sector(sec_val, f.get("planta"))
+                    resultado.append([f["operario_id"], f["operario"], f["turno"], sec_val, pla_val])
                 else:
                     sec_val = f[3]
                     pla_guardada = f[4] if len(f) > 4 else None
@@ -165,24 +194,32 @@ class ModeloAnalistasCalidadWeb:
                 "UPDATE analistascalidad SET horario = NULL, sector = NULL, planta = NULL WHERE semana = %s;",
                 (sem_val,)
             )
+            cursor.execute("DELETE FROM analistascalidad_finde WHERE semana = %s;", (sem_val,))
 
             for item in (registros or []):
                 if not item or len(item) < 4:
                     continue
-                id_op, _, turno, sector = item[0], item[1], item[2], item[3]
-                if not id_op:
+                id_op, operario, turno, sector = item[0], item[1], item[2], item[3]
+                if not id_op or not str(operario or "").strip():
                     continue
 
                 id_op_val = int(id_op) if str(id_op).strip().isdigit() else id_op
                 sector_limpio = str(sector or "").strip()
                 turno_limpio = str(turno or "").strip()
+                operario_limpio = str(operario or "").strip()
                 planta_resuelta = self._resolver_planta_sector(sector_limpio)
 
-                cursor.execute("""
-                    UPDATE analistascalidad
-                    SET horario = %s, sector = %s, planta = %s, semana = %s
-                    WHERE id = %s;
-                """, (turno_limpio, sector_limpio, planta_resuelta, sem_val, id_op_val))
+                if "FIN DE SEMANA" in sector_limpio.upper():
+                    cursor.execute("""
+                        INSERT INTO analistascalidad_finde (semana, sector, turno, operario_id, operario, planta, tabla)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s);
+                    """, (sem_val, sector_limpio, turno_limpio, id_op_val, operario_limpio, planta_resuelta, "analistascalidad_finde"))
+                else:
+                    cursor.execute("""
+                        UPDATE analistascalidad
+                        SET horario = %s, sector = %s, planta = %s, semana = %s
+                        WHERE id = %s;
+                    """, (turno_limpio, sector_limpio, planta_resuelta or sector_limpio, sem_val, id_op_val))
 
             self.conexion_db.commit()
         except Exception as e:
