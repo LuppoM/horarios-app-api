@@ -24,6 +24,10 @@
         let datosGlobales = {};
         let semanaActualGlobal = "";
 
+        function esSectorFinde(nombreSector) {
+            return nombreSector.toUpperCase().includes("FIN DE SEMANA");
+        }
+
         async function init() {
             await cargarDatos();
         }
@@ -53,28 +57,60 @@
                 return;
             }
 
-            datosGlobales.sectores.forEach(secObj => {
+            datosGlobales.sectores.forEach((secObj, idx) => {
                 const sector = secObj.sector;
                 const card = document.createElement('div');
                 card.className = "sector-card";
                 card.innerHTML = `<h3>${sector}</h3>`;
 
-                secObj.turnos.forEach(turno => {
+                if (esSectorFinde(sector)) {
+                    // Creamos datalist con los horarios configurados del sector como opciones sugeridas
+                    const datalistId = `dl_horarios_${idx}`;
+                    const datalist = document.createElement('datalist');
+                    datalist.id = datalistId;
+                    (secObj.turnos || []).forEach(t => {
+                        const opt = document.createElement('option');
+                        opt.value = t;
+                        datalist.appendChild(opt);
+                    });
+                    card.appendChild(datalist);
+
+                    const horarioPorDefecto = (secObj.turnos && secObj.turnos.length > 0) ? secObj.turnos[0] : "";
                     const turnoBox = document.createElement('div');
-                    turnoBox.className = "turno-box";
+                    turnoBox.className = "turno-box turno-box-finde";
+                    turnoBox.setAttribute('data-datalist-id', datalistId);
+                    turnoBox.setAttribute('data-horario-default', horarioPorDefecto);
 
                     turnoBox.innerHTML = `
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <h4>Horario: ${turno}</h4>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                            <span style="font-size: 8.5pt; font-weight: bold; color: #004080;">ID / OPERARIO / HORARIO</span>
                             <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px;" 
-                                onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '')">
+                                onclick="agregarFilaFinde('${sector.replace(/'/g, "\\'")}', '', '', '${horarioPorDefecto.replace(/'/g, "\\'")}')">
                                 + Agregar operario
                             </button>
                         </div>
-                        <div class="filas-container" id="filas_${sector}_${turno}"></div>
+                        <div class="filas-container" id="filas_finde_${sector}"></div>
                     `;
                     card.appendChild(turnoBox);
-                });
+                } else {
+                    // Sectores regulares: mantienen el formato agrupado por turno
+                    secObj.turnos.forEach(turno => {
+                        const turnoBox = document.createElement('div');
+                        turnoBox.className = "turno-box";
+
+                        turnoBox.innerHTML = `
+                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                                <h4>Horario: ${turno}</h4>
+                                <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px;" 
+                                    onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '')">
+                                    + Agregar operario
+                                </button>
+                            </div>
+                            <div class="filas-container" id="filas_${sector}_${turno}"></div>
+                        `;
+                        card.appendChild(turnoBox);
+                    });
+                }
 
                 grid.appendChild(card);
             });
@@ -82,7 +118,11 @@
             if (datosGlobales.asignados) {
                 datosGlobales.asignados.forEach(([id_val, operario, horario, sector]) => {
                     if (sector && horario) {
-                        agregarFila(sector, horario, id_val, operario);
+                        if (esSectorFinde(sector)) {
+                            agregarFilaFinde(sector, id_val, operario, horario);
+                        } else {
+                            agregarFila(sector, horario, id_val, operario);
+                        }
                     }
                 });
             }
@@ -90,13 +130,7 @@
             actualizarOpcionesSelects();
         }
 
-        function agregarFila(sector, turno, idVal = "", operarioVal = "") {
-            const container = document.getElementById(`filas_${sector}_${turno}`);
-            if (!container) return;
-
-            const filaDiv = document.createElement('div');
-            filaDiv.className = "fila-operario";
-
+        function crearControlesOperario(idVal, operarioVal) {
             const inputId = document.createElement('input');
             inputId.type = "text";
             inputId.value = idVal;
@@ -116,15 +150,64 @@
                 inputId.value = encontrada ? encontrada[0] : "";
             };
 
+            return { inputId, selectOp };
+        }
+
+        function agregarFila(sector, turno, idVal = "", operarioVal = "") {
+            const container = document.getElementById(`filas_${sector}_${turno}`);
+            if (!container) return;
+
+            const filaDiv = document.createElement('div');
+            filaDiv.className = "fila-operario";
+
+            const { inputId, selectOp } = crearControlesOperario(idVal, operarioVal);
+
             const btnDel = document.createElement('button');
             btnDel.className = "btn-eliminar";
             btnDel.textContent = "Eliminar";
-            btnDel.onclick = () => {
-                filaDiv.remove();
-            };
+            btnDel.onclick = () => filaDiv.remove();
 
             filaDiv.appendChild(inputId);
             filaDiv.appendChild(selectOp);
+            filaDiv.appendChild(btnDel);
+
+            container.appendChild(filaDiv);
+            poblarSelect(selectOp, operarioVal);
+        }
+
+        function agregarFilaFinde(sector, idVal = "", operarioVal = "", horarioVal = "") {
+            const container = document.getElementById(`filas_finde_${sector}`);
+            if (!container) return;
+
+            const turnoBox = container.closest('.turno-box-finde');
+            const datalistId = turnoBox ? turnoBox.getAttribute('data-datalist-id') : "";
+            const horarioDefault = turnoBox ? turnoBox.getAttribute('data-horario-default') : "";
+
+            const filaDiv = document.createElement('div');
+            filaDiv.className = "fila-operario fila-operario-finde";
+
+            const { inputId, selectOp } = crearControlesOperario(idVal, operarioVal);
+
+            // Campo de horario individual: carga el valor guardado o el turno por defecto, y permite elegir de lista o escribir libremente
+            const inputHorario = document.createElement('input');
+            inputHorario.type = "text";
+            inputHorario.className = "input-horario-individual";
+            inputHorario.placeholder = "Ej: 06:00 a 11:00";
+            inputHorario.value = horarioVal || horarioDefault || "";
+            if (datalistId) {
+                inputHorario.setAttribute('list', datalistId);
+            }
+            inputHorario.style.width = "125px";
+            inputHorario.style.textAlign = "center";
+
+            const btnDel = document.createElement('button');
+            btnDel.className = "btn-eliminar";
+            btnDel.textContent = "Eliminar";
+            btnDel.onclick = () => filaDiv.remove();
+
+            filaDiv.appendChild(inputId);
+            filaDiv.appendChild(selectOp);
+            filaDiv.appendChild(inputHorario);
             filaDiv.appendChild(btnDel);
 
             container.appendChild(filaDiv);
@@ -175,16 +258,28 @@
 
             document.querySelectorAll('.sector-card').forEach(card => {
                 const sector = card.querySelector('h3').textContent.trim();
-                card.querySelectorAll('.turno-box').forEach(box => {
-                    const turno = box.querySelector('h4').textContent.replace('Horario:', '').trim();
-                    box.querySelectorAll('.fila-operario').forEach(fila => {
-                        const idVal = fila.querySelector('input').value;
+
+                if (esSectorFinde(sector)) {
+                    card.querySelectorAll('.fila-operario-finde').forEach(fila => {
+                        const idVal = fila.querySelector('input[readonly]').value;
                         const opNombre = fila.querySelector('select').value;
-                        if (idVal && opNombre) {
-                            registros.push([parseInt(idVal), opNombre, turno, sector]);
+                        const horarioInd = fila.querySelector('.input-horario-individual').value.trim();
+                        if (idVal && opNombre && horarioInd) {
+                            registros.push([parseInt(idVal), opNombre, horarioInd, sector]);
                         }
                     });
-                });
+                } else {
+                    card.querySelectorAll('.turno-box').forEach(box => {
+                        const turno = box.querySelector('h4').textContent.replace('Horario:', '').trim();
+                        box.querySelectorAll('.fila-operario').forEach(fila => {
+                            const idVal = fila.querySelector('input').value;
+                            const opNombre = fila.querySelector('select').value;
+                            if (idVal && opNombre) {
+                                registros.push([parseInt(idVal), opNombre, turno, sector]);
+                            }
+                        });
+                    });
+                }
             });
 
             try {
