@@ -25,15 +25,74 @@ class ModMoiModel:
         "depósito pt": "depositopt",
     }
 
-    TABLAS_AREA_MOI = ("mecanicos", "analistascalidad", "depositomp", "depositopt", "depositomp_finde")
-    TODAS_LAS_TABLAS = ("modymoi", "mecanicos", "analistascalidad", "depositomp", "depositopt", "depositomp_finde")
-    VISTAS_DEPOSITOMP_FINDE = {
-        "depositompfinde",
+    TABLAS_FINDE_MOI = (
         "depositomp_finde",
-        "deposito mp finde",
-        "deposito mp fin de semana",
-        "depósito mp fin de semana",
-        "dp fin de semana",
+        "depositopt_finde",
+        "analistascalidad_finde",
+        "mecanicos_finde",
+    )
+
+    TABLAS_AREA_MOI = (
+        "mecanicos",
+        "analistascalidad",
+        "depositomp",
+        "depositopt",
+        "depositomp_finde",
+        "depositopt_finde",
+        "analistascalidad_finde",
+        "mecanicos_finde",
+    )
+
+    TODAS_LAS_TABLAS = (
+        "modymoi",
+        "mecanicos",
+        "analistascalidad",
+        "depositomp",
+        "depositopt",
+        "depositomp_finde",
+        "depositopt_finde",
+        "analistascalidad_finde",
+        "mecanicos_finde",
+    )
+
+    # Mapeo normalizado de vistas -> tabla específica
+    MAPA_VISTAS_TABLA = {
+        "mecanicos": "mecanicos",
+        "mecánicos": "mecanicos",
+        "mecanicosfinde": "mecanicos_finde",
+        "mecanicos_finde": "mecanicos_finde",
+        "mecanicos fin de semana": "mecanicos_finde",
+        "mecánicos fin de semana": "mecanicos_finde",
+        "calidad": "analistascalidad",
+        "calidadfinde": "analistascalidad_finde",
+        "calidad_finde": "analistascalidad_finde",
+        "calidad fin de semana": "analistascalidad_finde",
+        "analistascalidad_finde": "analistascalidad_finde",
+        "depositomp": "depositomp",
+        "deposito mp": "depositomp",
+        "deposito materia prima": "depositomp",
+        "depositompfinde": "depositomp_finde",
+        "depositomp_finde": "depositomp_finde",
+        "deposito mp finde": "depositomp_finde",
+        "deposito mp fin de semana": "depositomp_finde",
+        "depósito mp fin de semana": "depositomp_finde",
+        "dp fin de semana": "depositomp_finde",
+        "depositopt": "depositopt",
+        "deposito pt": "depositopt",
+        "deposito producto terminado": "depositopt",
+        "depositoptfinde": "depositopt_finde",
+        "depositopt_finde": "depositopt_finde",
+        "deposito pt finde": "depositopt_finde",
+        "deposito pt fin de semana": "depositopt_finde",
+        "depósito pt fin de semana": "depositopt_finde",
+    }
+
+    # Relación tabla base del área -> su tabla finde correspondiente
+    MAPA_BASE_A_FINDE = {
+        "mecanicos": "mecanicos_finde",
+        "analistascalidad": "analistascalidad_finde",
+        "depositomp": "depositomp_finde",
+        "depositopt": "depositopt_finde",
     }
 
     COLUMNAS_CONSOLIDADO = [
@@ -73,10 +132,10 @@ class ModMoiModel:
     def _puede_ver_consolidado_total(self, area=None):
         return self._es_admin(area) or self._es_rrhh(area)
 
-    def _es_vista_depositomp_finde(self, vista=None):
+    def _resolver_tabla_desde_vista(self, vista=None):
         if not vista:
-            return False
-        return str(vista).strip().lower() in self.VISTAS_DEPOSITOMP_FINDE
+            return None
+        return self.MAPA_VISTAS_TABLA.get(str(vista).strip().lower())
 
     def _resolver_tabla_por_area(self, area=None):
         """Devuelve la tabla asignada al área del usuario (o 'ALL' si es admin o rrhh)."""
@@ -166,14 +225,15 @@ class ModMoiModel:
         """
         Selecciona la consulta según el usuario (area) y la vista:
         - produccion -> modymoi (Semana) o modymoi_finde (Fin de Semana)
-        - mantenimiento -> mecanicos
-        - calidad -> analistascalidad
-        - depositomp -> depositomp (Depositomp) o depositomp_finde (DepositompFinde)
-        - depositopt -> depositopt
-        - admin / rrhh -> modymoi (Semana), modymoi_finde (Fin de Semana) o tabla específica según la vista
+        - mantenimiento -> mecanicos o mecanicos_finde
+        - calidad -> analistascalidad o analistascalidad_finde
+        - depositomp -> depositomp o depositomp_finde
+        - depositopt -> depositopt o depositopt_finde
+        - admin / rrhh -> cualquiera de las vistas anteriores
         """
         vista_norm = str(vista or "Semana").strip().lower()
-        tabla = self._resolver_tabla_por_area(area)
+        tabla_usuario = self._resolver_tabla_por_area(area)
+        tabla_vista = self._resolver_tabla_desde_vista(vista_norm)
 
         # 1. Vista Fin de Semana (Producción): habilitada para Producción, Admin y RRHH
         if vista_norm == "fin de semana":
@@ -185,38 +245,17 @@ class ModMoiModel:
                     area=area,
                 )
             return self._obtener_datos_tabla_area_moi(
-                nombre_tabla=tabla,
+                nombre_tabla=tabla_usuario,
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
                 semana_actual=semana_actual,
             )
 
-        # 2. Vista Deposito MP Fin de Semana: habilitada para Deposito MP, Admin y RRHH
-        if self._es_vista_depositomp_finde(vista_norm):
-            if self._puede_ver_consolidado_total(area) or tabla == "depositomp":
-                return self.obtener_datos_deposito_mp_finde(
-                    filtro_columna=filtro_columna,
-                    filtro_valor=filtro_valor,
-                    semana_actual=semana_actual,
-                )
-            return list(self.COLUMNAS_CONSOLIDADO), []
-
-        # 3. Usuario Admin / RRHH: consulta cada vista por separado (Semana consulta solo modymoi)
-        if tabla == "ALL":
-            vistas_especificas_admin = {
-                "mecanicos": "mecanicos",
-                "mecánicos": "mecanicos",
-                "calidad": "analistascalidad",
-                "depositomp": "depositomp",
-                "deposito mp": "depositomp",
-                "deposito materia prima": "depositomp",
-                "depositopt": "depositopt",
-                "deposito pt": "depositopt",
-                "deposito producto terminado": "depositopt",
-            }
-            if vista_norm in vistas_especificas_admin:
+        # 2. Usuario Admin / RRHH: accede a cualquier vista MOI (semana o finde) o a modymoi
+        if tabla_usuario == "ALL":
+            if tabla_vista:
                 return self._obtener_datos_tabla_area_moi(
-                    nombre_tabla=vistas_especificas_admin[vista_norm],
+                    nombre_tabla=tabla_vista,
                     filtro_columna=filtro_columna,
                     filtro_valor=filtro_valor,
                     semana_actual=semana_actual,
@@ -227,16 +266,24 @@ class ModMoiModel:
                 semana_actual=semana_actual,
             )
 
-        # 4. Usuarios de áreas MOI (mantenimiento, calidad, depositomp, depositopt)
-        if tabla != "modymoi":
+        # 3. Usuarios de áreas MOI (mantenimiento, calidad, depositomp, depositopt)
+        if tabla_usuario != "modymoi":
+            tabla_finde_area = self.MAPA_BASE_A_FINDE.get(tabla_usuario)
+            if tabla_vista and tabla_vista == tabla_finde_area:
+                return self._obtener_datos_tabla_area_moi(
+                    nombre_tabla=tabla_finde_area,
+                    filtro_columna=filtro_columna,
+                    filtro_valor=filtro_valor,
+                    semana_actual=semana_actual,
+                )
             return self._obtener_datos_tabla_area_moi(
-                nombre_tabla=tabla,
+                nombre_tabla=tabla_usuario,
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
                 semana_actual=semana_actual,
             )
 
-        # 5. Usuario Producción -> tabla modymoi
+        # 4. Usuario Producción -> tabla modymoi
         return self._obtener_datos_modymoi(
             filtro_columna=filtro_columna,
             filtro_valor=filtro_valor,
@@ -244,7 +291,7 @@ class ModMoiModel:
         )
 
     def _obtener_datos_todas_las_areas(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Unifica las 5 tablas (modymoi + 4 áreas MOI)."""
+        """Unifica las 5 tablas base (modymoi + 4 áreas MOI)."""
         columnas = list(self.COLUMNAS_CONSOLIDADO)
 
         cursor = None
@@ -359,14 +406,15 @@ class ModMoiModel:
 
     def _obtener_datos_tabla_area_moi(self, nombre_tabla, filtro_columna=None, filtro_valor=None, semana_actual=None):
         """
-        Consulta genérica para las tablas MOI de áreas específicas:
-        mecanicos, analistascalidad, depositomp y depositopt.
+        Consulta genérica para las tablas MOI de áreas específicas (semana y finde):
+        mecanicos, analistascalidad, depositomp, depositopt y sus *_finde.
         """
         if nombre_tabla not in self.TABLAS_AREA_MOI:
             raise ValueError(f"Tabla MOI no permitida: {nombre_tabla}")
 
-        if nombre_tabla == "depositomp_finde":
-            return self.obtener_datos_deposito_mp_finde(
+        if nombre_tabla in self.TABLAS_FINDE_MOI:
+            return self._obtener_datos_tabla_finde_moi(
+                nombre_tabla=nombre_tabla,
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
                 semana_actual=semana_actual,
@@ -426,8 +474,11 @@ class ModMoiModel:
             if cursor:
                 cursor.close()
 
-    def obtener_datos_deposito_mp_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Consulta depositomp_finde con el formato estándar del consolidado."""
+    def _obtener_datos_tabla_finde_moi(self, nombre_tabla, filtro_columna=None, filtro_valor=None, semana_actual=None):
+        """Consulta genérica para depositomp_finde, depositopt_finde, analistascalidad_finde y mecanicos_finde."""
+        if nombre_tabla not in self.TABLAS_FINDE_MOI:
+            raise ValueError(f"Tabla finde MOI no permitida: {nombre_tabla}")
+
         columnas = list(self.COLUMNAS_CONSOLIDADO)
         cursor = None
         try:
@@ -435,7 +486,16 @@ class ModMoiModel:
                 self.conexion_db.rollback()
 
             cursor = self.conexion_db.cursor()
-            query_base = """
+            planta_expr = """COALESCE(
+                NULLIF(TRIM(planta::text), ''),
+                CASE
+                    WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%CHOCOLATE%%' THEN 'Chocolate'
+                    WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%GOLOSINA%%' THEN 'Golosinas'
+                    ELSE ''
+                END
+            )"""
+
+            query_base = f"""
                 SELECT 
                     id,
                     'MOI' AS calificacion_mano_obra,
@@ -443,15 +503,8 @@ class ModMoiModel:
                     COALESCE(semana::text, '') AS semana,
                     COALESCE(turno::text, '') AS horario,
                     COALESCE(sector::text, '') AS sector,
-                    COALESCE(
-                        NULLIF(TRIM(planta::text), ''),
-                        CASE
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%CHOCOLATES%%' THEN 'Chocolate'
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%GOLOSINAS%%' THEN 'Golosinas'
-                            ELSE ''
-                        END
-                    ) AS planta
-                FROM depositomp_finde
+                    {planta_expr} AS planta
+                FROM {nombre_tabla}
                 WHERE 1=1
             """
             params = []
@@ -466,22 +519,8 @@ class ModMoiModel:
                     "horario_semana": "COALESCE(turno::text, '')",
                     "sector": "COALESCE(sector::text, '')",
                     "sector_semana": "COALESCE(sector::text, '')",
-                    "planta": """COALESCE(
-                        NULLIF(TRIM(planta::text), ''),
-                        CASE
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%CHOCOLATES%%' THEN 'Chocolate'
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%GOLOSINAS%%' THEN 'Golosinas'
-                            ELSE ''
-                        END
-                    )""",
-                    "planta_semana": """COALESCE(
-                        NULLIF(TRIM(planta::text), ''),
-                        CASE
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%CHOCOLATES%%' THEN 'Chocolate'
-                            WHEN UPPER(COALESCE(sector::text, '')) LIKE '%%GOLOSINAS%%' THEN 'Golosinas'
-                            ELSE ''
-                        END
-                    )""",
+                    "planta": planta_expr,
+                    "planta_semana": planta_expr,
                 }
                 col_filtro = col_map.get(filtro_columna.lower())
                 if col_filtro:
@@ -514,11 +553,23 @@ class ModMoiModel:
         except Exception as e:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
-            print(f"Error al consultar depositomp_finde en Supabase: {e}")
+            print(f"Error al consultar {nombre_tabla} en Supabase: {e}")
             raise
         finally:
             if cursor:
                 cursor.close()
+
+    def obtener_datos_deposito_mp_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
+        return self._obtener_datos_tabla_finde_moi("depositomp_finde", filtro_columna, filtro_valor, semana_actual)
+
+    def obtener_datos_deposito_pt_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
+        return self._obtener_datos_tabla_finde_moi("depositopt_finde", filtro_columna, filtro_valor, semana_actual)
+
+    def obtener_datos_analistas_calidad_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
+        return self._obtener_datos_tabla_finde_moi("analistascalidad_finde", filtro_columna, filtro_valor, semana_actual)
+
+    def obtener_datos_mecanicos_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
+        return self._obtener_datos_tabla_finde_moi("mecanicos_finde", filtro_columna, filtro_valor, semana_actual)
 
     def obtener_datos_mecanicos(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
         return self._obtener_datos_tabla_area_moi("mecanicos", filtro_columna, filtro_valor, semana_actual)
@@ -602,12 +653,13 @@ class ModMoiModel:
             raise PermissionError("El área RRHH solo tiene permisos de lectura y exportación.")
 
         tabla_usuario = self._resolver_tabla_por_area(area)
-        vista_es_dp_finde = self._es_vista_depositomp_finde(vista)
+        tabla_vista = self._resolver_tabla_desde_vista(vista)
 
-        # Si NO es admin, forzamos estrictamente la tabla de su área
+        # Si NO es admin, forzamos estrictamente la tabla de su área (o su tabla finde correspondiente)
         if tabla_usuario != "ALL":
-            if tabla_usuario == "depositomp" and vista_es_dp_finde:
-                return "depositomp_finde"
+            tabla_finde_area = self.MAPA_BASE_A_FINDE.get(tabla_usuario)
+            if tabla_vista and tabla_vista == tabla_finde_area:
+                return tabla_finde_area
             return tabla_usuario
 
         # Si ES admin, priorizamos origen_tabla explícita
@@ -615,31 +667,16 @@ class ModMoiModel:
             return str(origen_tabla).strip().lower()
 
         # Si ES admin y viene la vista seleccionada en el combo
-        if vista:
-            if vista_es_dp_finde:
-                return "depositomp_finde"
-            vistas_admin = {
-                "mecanicos": "mecanicos",
-                "mecánicos": "mecanicos",
-                "calidad": "analistascalidad",
-                "depositomp": "depositomp",
-                "deposito mp": "depositomp",
-                "deposito materia prima": "depositomp",
-                "depositopt": "depositopt",
-                "deposito pt": "depositopt",
-                "deposito producto terminado": "depositopt",
-            }
-            v_norm = str(vista).strip().lower()
-            if v_norm in vistas_admin:
-                return vistas_admin[v_norm]
+        if tabla_vista:
+            return tabla_vista
 
         return "modymoi"
 
     def agregar_registro(self, calificacion, operario, area=None, origen_tabla=None, vista=None):
         """Agrega un operario en la tabla correspondiente al área del usuario."""
         tabla = self._resolver_tabla_escritura(area=area, origen_tabla=origen_tabla, vista=vista)
-        if tabla == "depositomp_finde":
-            return False  # Las asignaciones de finde se cargan desde la grilla de Depósito MP
+        if tabla in self.TABLAS_FINDE_MOI:
+            return False  # Las asignaciones de finde se cargan desde cada grilla de horarios
 
         cursor = None
         try:
@@ -723,11 +760,7 @@ class ModMoiModel:
             cursor = self.conexion_db.cursor()
             vista_norm = (vista or "Semana").strip().lower()
             tabla_usuario = self._resolver_tabla_por_area(area)
-
-            if self._es_vista_depositomp_finde(vista_norm) and (tabla_usuario in {"ALL", "depositomp"}):
-                cursor.execute("SELECT COUNT(*) FROM depositomp_finde;")
-                res = cursor.fetchone()
-                return (0, int(res[0] or 0) if res else 0)
+            tabla_vista = self._resolver_tabla_desde_vista(vista_norm)
 
             if vista_norm == "fin de semana" and (tabla_usuario in {"ALL", "modymoi"}):
                 cursor.execute("""
@@ -741,20 +774,8 @@ class ModMoiModel:
                 return (int(res[0] or 0), int(res[1] or 0)) if res else (0, 0)
 
             if tabla_usuario == "ALL":
-                vistas_especificas = {
-                    "mecanicos": "mecanicos",
-                    "mecánicos": "mecanicos",
-                    "calidad": "analistascalidad",
-                    "depositomp": "depositomp",
-                    "deposito mp": "depositomp",
-                    "deposito materia prima": "depositomp",
-                    "depositopt": "depositopt",
-                    "deposito pt": "depositopt",
-                    "deposito producto terminado": "depositopt",
-                }
-                if vista_norm in vistas_especificas:
-                    t = vistas_especificas[vista_norm]
-                    cursor.execute(f"SELECT COUNT(*) FROM {t};")
+                if tabla_vista:
+                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_vista};")
                     res = cursor.fetchone()
                     return (0, int(res[0] or 0) if res else 0)
 
@@ -770,7 +791,9 @@ class ModMoiModel:
                 return (mod_total, moi_total)
 
             if tabla_usuario != "modymoi":
-                cursor.execute(f"SELECT COUNT(*) FROM {tabla_usuario};")
+                tabla_finde_area = self.MAPA_BASE_A_FINDE.get(tabla_usuario)
+                tabla_contar = tabla_finde_area if (tabla_vista and tabla_vista == tabla_finde_area) else tabla_usuario
+                cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
                 res = cursor.fetchone()
                 total = int(res[0]) if res and res[0] else 0
                 return (0, total)
@@ -840,11 +863,11 @@ class ModMoiModel:
                     """,
                     (int(id_registro),)
                 )
-            elif tabla == "depositomp_finde":
+            elif tabla in self.TABLAS_FINDE_MOI:
                 cursor.execute(
-                    """
-                    SELECT id, 'MOI' AS calificacion_mano_obra, operario, turno, sector, sector, semana 
-                    FROM depositomp_finde 
+                    f"""
+                    SELECT id, 'MOI' AS calificacion_mano_obra, operario, turno, sector, COALESCE(planta, sector), semana 
+                    FROM {tabla} 
                     WHERE id = %s
                     """,
                     (int(id_registro),)

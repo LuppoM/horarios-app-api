@@ -28,14 +28,17 @@
     <!-- FILTROS -->
     <div class="filtro-frame">
         <span class="filtro-label-bold">Ver horarios:</span>
-        <select id="comboVista" class="filtro-control" style="width: 170px;" onchange="document.getElementById('comboColumnas').innerHTML=''; cargarDatos();">
+        <select id="comboVista" class="filtro-control" style="width: 195px;" onchange="document.getElementById('comboColumnas').innerHTML=''; cargarDatos();">
             <option value="Semana">Semana</option>
             <option value="Fin de Semana">Fin de Semana</option>
             <option value="Mecanicos">Mecánicos</option>
+            <option value="MecanicosFinde">Mecánicos Fin de Semana</option>
             <option value="Calidad">Calidad</option>
+            <option value="CalidadFinde">Calidad Fin de Semana</option>
             <option value="Depositomp">Deposito MP</option>
             <option value="DepositompFinde">Deposito MP Fin de Semana</option>
             <option value="depositopt">Deposito PT</option>
+            <option value="depositoptFinde">Deposito PT Fin de Semana</option>
         </select>
 
         <span class="filtro-label">Columna:</span>
@@ -110,7 +113,18 @@
     let origenTablaActual = null;
     let areaUsuarioActual = '';
 
-    const TODAS_LAS_VISTAS = ['Semana', 'Fin de Semana', 'Mecanicos', 'Calidad', 'Depositomp', 'DepositompFinde', 'depositopt'];
+    const TODAS_LAS_VISTAS = [
+        'Semana',
+        'Fin de Semana',
+        'Mecanicos',
+        'MecanicosFinde',
+        'Calidad',
+        'CalidadFinde',
+        'Depositomp',
+        'DepositompFinde',
+        'depositopt',
+        'depositoptFinde'
+    ];
 
     const VISTAS_PERMITIDAS_POR_AREA = {
         'ADMIN': TODAS_LAS_VISTAS,
@@ -120,19 +134,36 @@
         'RECURSOS HUMANOS': TODAS_LAS_VISTAS,
         'PRODUCCION': ['Semana', 'Fin de Semana'],
         'PRODUCCIÓN': ['Semana', 'Fin de Semana'],
-        'MANTENIMIENTO': ['Mecanicos'],
-        'CALIDAD': ['Calidad'],
+        'MANTENIMIENTO': ['Mecanicos', 'MecanicosFinde'],
+        'CALIDAD': ['Calidad', 'CalidadFinde'],
         'DEPOSITO MATERIA PRIMA': ['Depositomp', 'DepositompFinde'],
         'DEPÓSITO MATERIA PRIMA': ['Depositomp', 'DepositompFinde'],
         'DEPOSITOMP': ['Depositomp', 'DepositompFinde'],
         'DEPOSITO MP': ['Depositomp', 'DepositompFinde'],
-        'DEPOSITO PRODUCTO TERMINADO': ['depositopt'],
-        'DEPÓSITO PRODUCTO TERMINADO': ['depositopt'],
-        'DEPOSITOPT': ['depositopt'],
-        'DEPOSITO PT': ['depositopt']
+        'DEPOSITO PRODUCTO TERMINADO': ['depositopt', 'depositoptFinde'],
+        'DEPÓSITO PRODUCTO TERMINADO': ['depositopt', 'depositoptFinde'],
+        'DEPOSITOPT': ['depositopt', 'depositoptFinde'],
+        'DEPOSITO PT': ['depositopt', 'depositoptFinde']
     };
 
-    const VISTAS_SOLO_MOI = ['Mecanicos', 'Calidad', 'Depositomp', 'DepositompFinde', 'depositopt'];
+    const VISTAS_SOLO_MOI = [
+        'Mecanicos',
+        'MecanicosFinde',
+        'Calidad',
+        'CalidadFinde',
+        'Depositomp',
+        'DepositompFinde',
+        'depositopt',
+        'depositoptFinde'
+    ];
+
+    const VISTAS_FINDE = [
+        'fin de semana',
+        'mecanicosfinde',
+        'calidadfinde',
+        'depositompfinde',
+        'depositoptfinde'
+    ];
 
     function esRrhh(area, usuario) {
         const a = String(area || '').trim().toUpperCase();
@@ -165,7 +196,7 @@
         }
 
         const vistaLower = String(vista || '').toLowerCase();
-        const esFinde = vistaLower === 'fin de semana' || vistaLower === 'depositompfinde';
+        const esFinde = VISTAS_FINDE.includes(vistaLower);
 
         const idxSector = columnas.findIndex(c => String(c).toLowerCase() === 'sector');
         const idxHorario = columnas.findIndex(c => ['horario', 'turno'].includes(String(c).toLowerCase()));

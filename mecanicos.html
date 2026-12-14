@@ -35,6 +35,10 @@
             });
         }
 
+        function esSectorFinde(nombreSector) {
+            return normalizarTexto(nombreSector).includes("fin de semana");
+        }
+
         async function init() {
             const urlParams = new URLSearchParams(window.location.search);
             semanaActualGlobal = urlParams.get('semana') || "";
@@ -96,39 +100,17 @@
                 .replace(/"/g, "&quot;");
         }
 
-        function clavePlantaOSector(plantaVal, sectorVal) {
-            const texto = `${normalizarTexto(sectorVal)} ${normalizarTexto(plantaVal)}`.trim();
-            if (texto.includes("vacac")) return "vacaciones";
-            if (texto.includes("golosin")) return "golosinas";
-            if (texto.includes("chocolat")) return "chocolates";
-            return limpiarId(normalizarTexto(sectorVal || plantaVal));
-        }
-
-        function idContenedorTurno(plantaVal, sectorVal, horarioVal) {
-            const clave = clavePlantaOSector(plantaVal, sectorVal);
-            const turno = limpiarId(normalizarHorario(horarioVal));
-            return `cont_${clave}_${turno}`;
-        }
-
-        function buscarContenedorConsolidado(horarioVal, plantaVal, sectorVal) {
-            const idDirecto = idContenedorTurno(plantaVal, sectorVal, horarioVal);
-            const directo = document.getElementById(idDirecto);
-            if (directo) return directo;
-
-            const horNorm = normalizarHorario(horarioVal);
-            const clave = clavePlantaOSector(plantaVal, sectorVal);
-            const bloques = [...document.querySelectorAll('.horario-block')];
-
-            const match = bloques.find(b =>
-                normalizarHorario(b.dataset.horario) === horNorm &&
-                clavePlantaOSector(b.dataset.planta, b.dataset.sector) === clave
-            );
-            return match ? match.querySelector('.rows-container') : null;
-        }
         function coincidePlantaOSector(destino, plantaSector, nombreSector) {
             const destNorm = normalizarTexto(destino);
             const plaNorm = normalizarTexto(plantaSector);
             const secNorm = normalizarTexto(nombreSector);
+
+            // Evita mezclar sectores de fin de semana con los semanales de la misma planta
+            const destEsFinde = destNorm.includes("fin de semana");
+            const secEsFinde = secNorm.includes("fin de semana");
+            if (destEsFinde !== secEsFinde) {
+                return false;
+            }
 
             if (destNorm.includes("vacac") || secNorm.includes("vacac")) {
                 return destNorm.includes("vacac") && secNorm.includes("vacac");
@@ -141,6 +123,7 @@
             }
             return destNorm === secNorm || destNorm === plaNorm;
         }
+
         function renderizarUI() {
             const grid = document.getElementById('gridContenedor');
             grid.innerHTML = "";
@@ -163,14 +146,31 @@
 
             const bloquesCreados = [];
 
-            sectores.forEach(secObj => {
+            sectores.forEach((secObj, idx) => {
                 const nombreSector = String(secObj.sector || "").trim();
                 const plantaSector = String(secObj.planta || nombreSector).trim();
                 const turnos = Array.isArray(secObj.turnos) ? secObj.turnos : [];
+                const esFinde = esSectorFinde(nombreSector);
 
                 const card = document.createElement('div');
                 card.className = "card-carga sector-card";
                 card.innerHTML = `<h3 class="card-titulo">${escaparHtml(nombreSector)}</h3>`;
+
+                let datalistId = "";
+                if (esFinde) {
+                    datalistId = `dl_horarios_mec_${idx}`;
+                    const datalist = document.createElement('datalist');
+                    datalist.id = datalistId;
+                    turnos.forEach(t => {
+                        const tLimpio = String(t || "").trim();
+                        if (tLimpio) {
+                            const opt = document.createElement('option');
+                            opt.value = tLimpio;
+                            datalist.appendChild(opt);
+                        }
+                    });
+                    card.appendChild(datalist);
+                }
 
                 turnos.forEach(horario => {
                     const turnoLimpio = String(horario || "").trim();
@@ -183,6 +183,9 @@
                     blockDiv.dataset.horario = turnoLimpio;
                     blockDiv.dataset.planta = plantaSector;
                     blockDiv.dataset.sector = nombreSector;
+                    if (datalistId) {
+                        blockDiv.dataset.datalistId = datalistId;
+                    }
 
                     blockDiv.innerHTML = `
                         <div class="horario-header">
@@ -197,30 +200,42 @@
                         idContRows,
                         turnoLimpio,
                         plantaSector,
-                        nombreSector
+                        nombreSector,
+                        esFinde
                     });
                 });
 
                 grid.appendChild(card);
             });
 
-            bloquesCreados.forEach(bloque => {
-                const turnoNorm = normalizarTexto(bloque.turnoLimpio);
-                const asignadosEnBloque = asignados.filter(a => {
-                    const horAsig = normalizarTexto(a[2]);
-                    if (horAsig !== turnoNorm) return false;
+            // Cargar cada asignación en su bloque correspondiente (incluyendo horarios custom en finde)
+            asignados.forEach(a => {
+                const idAsig = a[0];
+                const opAsig = a[1];
+                const horAsig = String(a[2] || "").trim();
+                const horNorm = normalizarHorario(horAsig);
+                const planAsig = a[3] || "";
+                const secAsig = a[4] || "";
+                const destino = secAsig || planAsig;
 
-                    const planAsig = normalizarTexto(a[3]);
-                    const secAsig = normalizarTexto(a[4]);
-                    const destino = secAsig || planAsig;
+                if (!destino || !horAsig) return;
 
-                    if (!destino) return false;
-                    return coincidePlantaOSector(destino, bloque.plantaSector, bloque.nombreSector);
-                });
+                // 1. Buscar coincidencia exacta de sector + horario
+                let bloqueDestino = bloquesCreados.find(b =>
+                    normalizarHorario(b.turnoLimpio) === horNorm &&
+                    coincidePlantaOSector(destino, b.plantaSector, b.nombreSector)
+                );
 
-                asignadosEnBloque.forEach(a => {
-                    agregarFilaOperario(bloque.idContRows, a[0], a[1]);
-                });
+                // 2. Si es finde y tiene horario editado a mano que no coincide con una caja fija, lo ubicamos en la 1ra caja del sector
+                if (!bloqueDestino && esSectorFinde(destino)) {
+                    bloqueDestino = bloquesCreados.find(b =>
+                        b.esFinde && coincidePlantaOSector(destino, b.plantaSector, b.nombreSector)
+                    );
+                }
+
+                if (bloqueDestino) {
+                    agregarFilaOperario(bloqueDestino.idContRows, idAsig, opAsig, horAsig);
+                }
             });
         }
 
@@ -280,12 +295,18 @@
             });
         }
 
-        function agregarFilaOperario(idContRows, idVal = "", nombreVal = "") {
+        function agregarFilaOperario(idContRows, idVal = "", nombreVal = "", horarioPersonalizado = "") {
             const container = document.getElementById(idContRows);
             if (!container) return;
 
+            const blockDiv = container.closest('.horario-block');
+            const sector = blockDiv ? (blockDiv.dataset.sector || "") : "";
+            const turnoCaja = blockDiv ? (blockDiv.dataset.horario || "") : "";
+            const datalistId = blockDiv ? (blockDiv.dataset.datalistId || "") : "";
+            const esFinde = esSectorFinde(sector);
+
             const filaDiv = document.createElement('div');
-            filaDiv.className = "fila-operario";
+            filaDiv.className = esFinde ? "fila-operario fila-operario-finde" : "fila-operario";
 
             const inputId = document.createElement('input');
             inputId.type = "text";
@@ -312,14 +333,29 @@
                 selectOp.setAttribute('data-id-inicial', String(valSel || "").trim());
             };
 
+            filaDiv.appendChild(inputId);
+            filaDiv.appendChild(selectOp);
+
+            if (esFinde) {
+                const inputHorario = document.createElement('input');
+                inputHorario.type = "text";
+                inputHorario.className = "input-horario-individual";
+                inputHorario.value = String(horarioPersonalizado || turnoCaja || "").trim();
+                inputHorario.placeholder = "Horario";
+                if (datalistId) {
+                    inputHorario.setAttribute('list', datalistId);
+                }
+                inputHorario.style.width = "115px";
+                inputHorario.style.textAlign = "center";
+                filaDiv.appendChild(inputHorario);
+            }
+
             const btnEliminar = document.createElement('button');
             btnEliminar.type = "button";
             btnEliminar.className = "btn-eliminar-op";
             btnEliminar.textContent = "Eliminar";
             btnEliminar.onclick = () => filaDiv.remove();
 
-            filaDiv.appendChild(inputId);
-            filaDiv.appendChild(selectOp);
             filaDiv.appendChild(btnEliminar);
 
             container.appendChild(filaDiv);
@@ -330,14 +366,22 @@
             const registros = [];
 
             document.querySelectorAll('.horario-block').forEach(bloque => {
-                const horario = bloque.dataset.horario;
+                const horarioCaja = bloque.dataset.horario;
                 const planta = bloque.dataset.planta;
                 const sector = bloque.dataset.sector;
+                const esFinde = esSectorFinde(sector);
 
                 bloque.querySelectorAll('.fila-operario').forEach(fila => {
                     const idOp = fila.querySelector('.input-id-box').value;
-                    if (idOp) {
-                        registros.push([parseInt(idOp, 10), horario, planta, sector]);
+                    const selectOp = fila.querySelector('.select-operario-mecanico');
+                    const optSel = selectOp && selectOp.selectedIndex >= 0 ? selectOp.options[selectOp.selectedIndex] : null;
+                    const nombreOp = optSel ? optSel.textContent.trim() : "";
+                    const horarioFinal = esFinde
+                        ? fila.querySelector('.input-horario-individual').value.trim()
+                        : horarioCaja;
+
+                    if (idOp && horarioFinal) {
+                        registros.push([parseInt(idOp, 10), horarioFinal, planta, sector, nombreOp]);
                     }
                 });
             });
@@ -366,6 +410,6 @@
         }
 
         window.onload = init;
-</script>
+    </script>
 </body>
 </html>

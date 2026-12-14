@@ -15,6 +15,9 @@ class ModeloMecanicosWeb:
             return [tuple(f.values()) for f in filas]
         return filas
 
+    def _es_sector_finde(self, sector):
+        return "FIN DE SEMANA" in str(sector or "").upper()
+
     def obtener_sectores_mantenimiento(self):
         """Obtiene sectores de mantenimiento/mecánicos con su planta y tipo_horario."""
         cursor = self.conexion_db.cursor()
@@ -56,6 +59,19 @@ class ModeloMecanicosWeb:
             return "PERSONAL DE VACACIONES"
         return str(planta or "").strip()
 
+    def _resolver_planta_desde_sector(self, sector, planta_enviada=None):
+        if planta_enviada and str(planta_enviada).strip() and "FIN DE SEMANA" not in str(planta_enviada).upper():
+            return str(planta_enviada).strip()
+
+        sec_up = str(sector or "").strip().upper()
+        if "CHOCO" in sec_up:
+            return "Chocolate"
+        if "GOLOS" in sec_up:
+            return "Golosinas"
+        if "VACAC" in sec_up:
+            return "Vacaciones"
+        return str(planta_enviada or "").strip()
+
     def obtener_turnos_por_tipo(self, tipo_horario):
         """Busca los turnos asociados al tipo_horario (con caché)."""
         if self._cache_turnos is None:
@@ -92,10 +108,16 @@ class ModeloMecanicosWeb:
 
         return self._cache_turnos.get(str(tipo_horario or "").upper().strip(), [])
 
-    def obtener_mecanicos_disponibles(self):
+    def obtener_mecanicos_disponibles(self, semana=None):
         cursor = self.conexion_db.cursor()
         try:
-            cursor.execute("SELECT id, operario FROM mecanicos ORDER BY operario ASC;")
+            cursor.execute("""
+                SELECT id, operario
+                FROM mecanicos
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) != ''
+                ORDER BY operario ASC;
+            """)
             filas = cursor.fetchall()
             return [[f[0], f[1]] if not isinstance(f, dict) else [f["id"], f["operario"]] for f in filas]
         finally:
@@ -111,6 +133,9 @@ class ModeloMecanicosWeb:
                 self.conexion_db.rollback()
 
             sem_val = int(semana) if str(semana).isdigit() else semana
+            salida = []
+
+            # 1. Asignaciones semanales desde mecanicos
             cursor.execute("""
                 SELECT id, operario, horario,
                        COALESCE(planta, '') AS planta,
@@ -121,9 +146,9 @@ class ModeloMecanicosWeb:
                   AND TRIM(horario) != ''
                 ORDER BY id ASC, operario ASC;
             """, (sem_val,))
-            filas = cursor.fetchall()
-            salida = []
-            for f in filas:
+            filas_semana = cursor.fetchall()
+
+            for f in filas_semana:
                 if isinstance(f, dict):
                     id_op = f["id"]
                     op = f["operario"]
@@ -136,6 +161,31 @@ class ModeloMecanicosWeb:
                     sec_raw = f[4] if len(f) > 4 else ""
                     sec = self._resolver_sector_mecanicos(pla, sec_raw)
                 salida.append([id_op, op, hor, pla, sec])
+
+            # 2. Asignaciones de fin de semana desde mecanicos_finde
+            cursor.execute("""
+                SELECT operario_id, operario, turno,
+                       COALESCE(planta, '') AS planta,
+                       COALESCE(sector, '') AS sector
+                FROM mecanicos_finde
+                WHERE semana = %s
+                ORDER BY operario_id ASC, operario ASC;
+            """, (sem_val,))
+            filas_finde = cursor.fetchall()
+
+            for f in filas_finde:
+                if isinstance(f, dict):
+                    id_op = f["operario_id"]
+                    op = f["operario"]
+                    hor = f["turno"]
+                    pla = f.get("planta") or ""
+                    sec = f.get("sector") or ""
+                else:
+                    id_op, op, hor = f[0], f[1], f[2]
+                    pla = f[3] if len(f) > 3 else ""
+                    sec = f[4] if len(f) > 4 else ""
+                salida.append([id_op, op, hor, pla, sec])
+
             return salida
         finally:
             try:
@@ -150,13 +200,26 @@ class ModeloMecanicosWeb:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
 
+            # Mapa id -> nombre de operario por si el payload llega con 4 elementos sin nombre explícito
+            cursor.execute("SELECT id, operario FROM mecanicos;")
+            mapa_nombres = {}
+            for row in cursor.fetchall():
+                if isinstance(row, dict):
+                    mapa_nombres[int(row["id"])] = str(row["operario"] or "").strip()
+                else:
+                    mapa_nombres[int(row[0])] = str(row[1] or "").strip()
+
             cursor.execute("UPDATE mecanicos SET horario = NULL, sector = NULL WHERE semana = %s;", (sem_val,))
+            cursor.execute("DELETE FROM mecanicos_finde WHERE semana = %s;", (sem_val,))
 
             for item in (registros or []):
                 if not item or len(item) < 3:
                     continue
 
-                if len(item) >= 4:
+                operario_item = None
+                if len(item) >= 5:
+                    id_op, horario, planta, sector_item, operario_item = item[0], item[1], item[2], item[3], item[4]
+                elif len(item) == 4:
                     id_op, horario, planta, sector_item = item[0], item[1], item[2], item[3]
                 else:
                     id_op, horario, planta = item[0], item[1], item[2]
@@ -166,13 +229,22 @@ class ModeloMecanicosWeb:
                     continue
 
                 id_op_val = int(id_op) if str(id_op).strip().isdigit() else id_op
+                horario_limpio = str(horario or "").strip()
                 sector_resuelto = self._resolver_sector_mecanicos(planta, sector_item)
+                planta_resuelta = self._resolver_planta_desde_sector(sector_resuelto, planta)
+                nombre_operario = str(operario_item or mapa_nombres.get(int(id_op_val), "")).strip()
 
-                cursor.execute("""
-                    UPDATE mecanicos
-                    SET horario = %s, planta = %s, sector = %s, semana = %s
-                    WHERE id = %s;
-                """, (horario, planta, sector_resuelto, sem_val, id_op_val))
+                if self._es_sector_finde(sector_resuelto):
+                    cursor.execute("""
+                        INSERT INTO mecanicos_finde (semana, sector, turno, operario_id, operario, planta, tabla)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s);
+                    """, (sem_val, sector_resuelto, horario_limpio, id_op_val, nombre_operario, planta_resuelta, "mecanicos_finde"))
+                else:
+                    cursor.execute("""
+                        UPDATE mecanicos
+                        SET horario = %s, planta = %s, sector = %s, semana = %s
+                        WHERE id = %s;
+                    """, (horario_limpio, planta_resuelta, sector_resuelto, sem_val, id_op_val))
 
             self.conexion_db.commit()
         except Exception:
