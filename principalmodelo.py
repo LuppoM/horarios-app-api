@@ -111,28 +111,8 @@ class modeloprincipal:
                 (semana_num,),
             )
 
-            # 2. Blanquear asignaciones de la tabla mecanicos para semanas anteriores (<)
-            cursor.execute(
-                """
-                UPDATE mecanicos
-                SET horario = '', 
-                    sector = '',
-                    planta = ''
-                WHERE semana IS NOT NULL 
-                  AND TRIM(CAST(semana AS TEXT)) != ''
-                  AND (
-                    CASE 
-                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                      ELSE 0 
-                    END
-                  ) < %s
-                """,
-                (semana_num,),
-            )
-
-            # 3. Blanquear asignaciones en analistascalidad, depositomp y depositopt para semanas anteriores (<)
-            for tabla_semanal in ("analistascalidad", "depositomp", "depositopt"):
+            # 2. Blanquear asignaciones de mecanicos, analistascalidad, depositomp y depositopt para semanas anteriores (<)
+            for tabla_semanal in ("mecanicos", "analistascalidad", "depositomp", "depositopt"):
                 cursor.execute(
                     f"""
                     UPDATE {tabla_semanal}
@@ -152,7 +132,7 @@ class modeloprincipal:
                     (semana_num,),
                 )
 
-            # 4. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
+            # 3. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM modymoi_finde
@@ -168,23 +148,24 @@ class modeloprincipal:
                 (semana_num,),
             )
 
-            # 5. Eliminar asignaciones registradas del fin de semana en depositomp_finde para semanas anteriores (<)
-            cursor.execute(
-                """
-                DELETE FROM depositomp_finde
-                WHERE semana IS NOT NULL 
-                  AND (
-                    CASE 
-                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                      ELSE 0 
-                    END
-                  ) < %s
-                """,
-                (semana_num,),
-            )
+            # 4. Eliminar asignaciones registradas del fin de semana en las 4 áreas MOI para semanas anteriores (<)
+            for tabla_finde in ("depositomp_finde", "depositopt_finde", "analistascalidad_finde", "mecanicos_finde"):
+                cursor.execute(
+                    f"""
+                    DELETE FROM {tabla_finde}
+                    WHERE semana IS NOT NULL 
+                      AND (
+                        CASE 
+                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
+                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
+                          ELSE 0 
+                        END
+                      ) < %s
+                    """,
+                    (semana_num,),
+                )
 
-            # 6. Eliminar limites de dotacion programada/teorica de semanas anteriores (<)
+            # 5. Eliminar límites de dotación programada/teórica de semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM dotacion_teorica_horarios
