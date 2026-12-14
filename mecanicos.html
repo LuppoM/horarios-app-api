@@ -23,7 +23,7 @@
         }
         .seccion-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
             gap: 14px;
             align-items: start;
         }
@@ -43,25 +43,43 @@
         .fila-operario-finde .input-id-box {
             width: 34px !important;
             min-width: 34px !important;
+            height: 28px;
             flex-shrink: 0;
             text-align: center;
-        }
-        .fila-operario-finde .select-operario-mecanico {
-            flex: 1 1 auto !important;
-            min-width: 0 !important;
-            width: auto !important;
-        }
-        .fila-operario-finde .input-horario-individual {
-            width: 105px !important;
-            min-width: 105px !important;
-            flex-shrink: 0;
-            text-align: center;
-            padding: 3px 4px;
             box-sizing: border-box;
         }
+        .fila-operario-finde .select-operario-mecanico {
+            flex: 1 1 170px !important;
+            min-width: 150px !important;
+            width: auto !important;
+            height: 28px;
+            box-sizing: border-box;
+        }
+        .fila-operario-finde .input-horario-individual {
+            width: 138px !important;
+            min-width: 138px !important;
+            height: 28px;
+            flex-shrink: 0;
+            text-align: center;
+            font-family: inherit;
+            font-size: 9.5pt;
+            color: #222;
+            background-color: #fff;
+            border: 1px solid #b5c4d6;
+            border-radius: 4px;
+            padding: 2px 6px;
+            box-sizing: border-box;
+        }
+        .fila-operario-finde .input-horario-individual:focus {
+            outline: none;
+            border-color: #004080;
+            box-shadow: 0 0 0 2px rgba(0, 64, 128, 0.15);
+        }
         .fila-operario-finde .btn-eliminar-op {
+            height: 28px;
             flex-shrink: 0;
             white-space: nowrap;
+            box-sizing: border-box;
         }
     </style>
 </head>
