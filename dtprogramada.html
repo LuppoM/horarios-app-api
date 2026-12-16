@@ -13,8 +13,8 @@
     <div class="top-bar">
         <div class="top-bar-left">
             <h2>DOTACIÓN TEÓRICA - HORARIOS POR SECTOR</h2>
-            <label style="font-weight: bold;">Semana:</label>
-            <input type="text" id="inputSemana" style="width: 50px; text-align: center; font-weight: bold; padding: 4px;" onchange="cargarDatos()">
+            <label for="inputSemana" style="font-weight: bold;">Semana:</label>
+            <select id="inputSemana" style="width: 70px; text-align: center; font-weight: bold; padding: 4px; cursor: pointer;" onchange="cargarDatos()"></select>
             <button class="btn-accion" id="btnGuardar" onclick="guardarDatos()">Guardar Cambios</button>
         </div>
         <div>
@@ -49,20 +49,37 @@
     let datosGlobales = {};
     const diasKeys = ["LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES"];
 
+    function poblarComboSemanas() {
+        const selectSemana = document.getElementById('inputSemana');
+        selectSemana.innerHTML = '';
+        for (let s = 1; s <= 53; s++) {
+            const opt = document.createElement('option');
+            opt.value = String(s);
+            opt.textContent = s;
+            selectSemana.appendChild(opt);
+        }
+    }
+
     async function init() {
+        poblarComboSemanas();
+
         const urlParams = new URLSearchParams(window.location.search);
         let semanaUrl = urlParams.get('semana');
 
-        const inputSemana = document.getElementById('inputSemana');
+        const selectSemana = document.getElementById('inputSemana');
         if (semanaUrl) {
-            inputSemana.value = semanaUrl;
+            selectSemana.value = String(semanaUrl).trim();
+        } else {
+            // Si no viene por URL, arranca vacío para que el backend devuelva la semana por defecto
+            selectSemana.value = "";
         }
 
         await cargarDatos();
     }
 
     async function cargarDatos() {
-        const semana = document.getElementById('inputSemana').value || "";
+        const selectSemana = document.getElementById('inputSemana');
+        const semana = selectSemana.value || "";
         const url = `/api/dtprogramada/datos?semana=${semana}`;
         
         try {
@@ -70,7 +87,15 @@
             datosGlobales = await res.json();
 
             if (datosGlobales && datosGlobales.semana) {
-                document.getElementById('inputSemana').value = datosGlobales.semana;
+                const semStr = String(datosGlobales.semana).trim();
+                // Si por algún motivo viniera una semana fuera de 1..53, la agrega
+                if (![...selectSemana.options].some(o => o.value === semStr)) {
+                    const opt = document.createElement('option');
+                    opt.value = semStr;
+                    opt.textContent = semStr;
+                    selectSemana.appendChild(opt);
+                }
+                selectSemana.value = semStr;
             }
             renderizarTablas();
         } catch (error) {
@@ -186,7 +211,7 @@
     async function guardarDatos() {
         const semana = document.getElementById('inputSemana').value;
         if (!semana) {
-            alert("Por favor, ingrese un número de semana.");
+            alert("Por favor, seleccione un número de semana.");
             return;
         }
 
