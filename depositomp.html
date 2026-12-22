@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Horarios Analistas de Calidad</title>
+    <title>Horarios Depósito MP</title>
     <link rel="icon" type="image/x-icon" href="/static/icono.ico">
     <link rel="stylesheet" href="/archivos/hchocovista.css">
     <script src="/archivos/seguridad.js"></script>
@@ -85,8 +85,8 @@
         async function cargarDatos(semanaSolicitada = null) {
             try {
                 const url = semanaSolicitada
-                    ? `/api/analistascalidad/datos?semana=${encodeURIComponent(semanaSolicitada)}`
-                    : `/api/analistascalidad/datos`;
+                    ? `/api/depositomp/datos?semana=${encodeURIComponent(semanaSolicitada)}`
+                    : `/api/depositomp/datos`;
                 const res = await fetch(url);
                 datosGlobales = await res.json();
 
@@ -107,7 +107,7 @@
             grid.innerHTML = "";
 
             if (!datosGlobales.sectores || datosGlobales.sectores.length === 0) {
-                grid.innerHTML = `<p style="padding:20px; color:#555;">No hay sectores configurados para el área <strong>CALIDAD</strong>. Agregalos desde Parámetros → Sectores.</p>`;
+                grid.innerHTML = `<p style="padding:20px; color:#555;">No hay sectores configurados para el área <strong>DEPOSITOMP</strong>. Agregalos desde Parámetros → Sectores.</p>`;
                 return;
             }
 
@@ -118,6 +118,7 @@
                 card.className = "sector-card";
                 card.innerHTML = `<h3>${sector}</h3>`;
 
+                // Si es fin de semana, creamos un datalist con los horarios de la BD para sugerirlos en el input editable
                 let datalistId = "";
                 if (esFinde) {
                     datalistId = `dl_horarios_${idx}`;
@@ -131,6 +132,7 @@
                     card.appendChild(datalist);
                 }
 
+                // Renderizamos TODAS las subcajas de horarios configuradas en la BD (tanto L-V como Finde)
                 secObj.turnos.forEach(turno => {
                     const turnoBox = document.createElement('div');
                     turnoBox.className = "turno-box";
@@ -143,7 +145,7 @@
                             <h4>Horario: ${turno}</h4>
                             <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px;" 
                                 onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '', '${turno.replace(/'/g, "\\'")}')">
-                                + Agregar analista
+                                + Agregar operario
                             </button>
                         </div>
                         <div class="filas-container" id="filas_${sector}_${turno}"></div>
@@ -168,6 +170,8 @@
         function agregarFila(sector, turnoCaja, idVal = "", operarioVal = "", horarioPersonalizado = "") {
             let container = document.getElementById(`filas_${sector}_${turnoCaja}`);
 
+            // Si es fin de semana y el operario tenía un horario custom que no coincide con ninguna caja fija,
+            // lo ubicamos en la primera caja del sector manteniendo su horario custom en el input
             if (!container && esSectorFinde(sector)) {
                 const cards = Array.from(document.querySelectorAll('.sector-card'));
                 const cardSector = cards.find(c => c.querySelector('h3').textContent.trim() === sector.trim());
@@ -207,6 +211,7 @@
             filaDiv.appendChild(inputId);
             filaDiv.appendChild(selectOp);
 
+            // En fin de semana agregamos el campo horario precargado con el turno de la caja, pero 100% editable
             if (esFinde) {
                 const inputHorario = document.createElement('input');
                 inputHorario.type = "text";
@@ -234,7 +239,7 @@
 
         function poblarSelect(selectOp, valorInicial = "") {
             const valorActual = (selectOp.value || valorInicial || selectOp.getAttribute('data-operario-inicial') || '').trim();
-            selectOp.innerHTML = `<option value="">-- Seleccione Analista --</option>`;
+            selectOp.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
 
             const libres = datosGlobales.operarios_disponibles || [];
             let encontrado = false;
@@ -296,7 +301,7 @@
             });
 
             try {
-                const res = await fetch('/api/analistascalidad/guardar', {
+                const res = await fetch('/api/depositomp/guardar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ semana: semanaActualGlobal, registros: registros })
@@ -317,5 +322,5 @@
 
         window.onload = init;
     </script>
-</body> 
+</body>
 </html>
