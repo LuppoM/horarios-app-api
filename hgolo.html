@@ -31,411 +31,328 @@
     <div id="gridContenedor" class="grid-sectores"></div>
 
     <script>
-    let datosGlobales = {};
-    let semanaActualGlobal = "";
-    let semanaDelSistema = "";
+        let datosGlobales = {};
+        let semanaActualGlobal = "";
+        let semanaDelSistema = "";
 
-    async function init() {
-        const params = new URLSearchParams(window.location.search);
-        const semUrl = params.get('semana');
-        await cargarDatos(semUrl || null);
-    }
-
-    function actualizarUISemana(semana) {
-        semanaActualGlobal = String(semana || "").trim();
-        const labelSemana = document.getElementById('labelSemana');
-        if (labelSemana) labelSemana.textContent = semanaActualGlobal || "-";
-        const inputSemana = document.getElementById('inputSemana');
-        if (inputSemana && semanaActualGlobal) {
-            inputSemana.value = semanaActualGlobal;
+        async function init() {
+            const params = new URLSearchParams(window.location.search);
+            const semUrl = params.get('semana');
+            await cargarDatos(semUrl || null);
         }
-    }
 
-    function cambiarSemana(delta) {
-        const actual = parseInt(semanaActualGlobal || document.getElementById('inputSemana').value, 10);
-        if (isNaN(actual)) return;
-        let nueva = actual + delta;
-        if (nueva < 1) nueva = 1;
-        if (nueva > 53) nueva = 53;
-        cargarDatos(nueva, false);
-    }
-
-    function irASemanaInput() {
-        const input = document.getElementById('inputSemana');
-        let val = parseInt(input.value, 10);
-        if (isNaN(val) || val < 1) val = 1;
-        if (val > 53) val = 53;
-        input.value = val;
-        if (String(val) !== String(semanaActualGlobal)) {
-            cargarDatos(val, false);
-        }
-    }
-
-    function volverSemanaActual() {
-        cargarDatos(semanaDelSistema || null, false);
-    }
-
-    function irAlistamientoFinde() {
-        let semanaAUsar = semanaActualGlobal;
-        if (!semanaAUsar) {
+        function actualizarUISemana(semana) {
+            semanaActualGlobal = String(semana || "").trim();
             const labelSemana = document.getElementById('labelSemana');
-            if (labelSemana && labelSemana.textContent && labelSemana.textContent !== "-") {
-                semanaAUsar = labelSemana.textContent.trim();
+            if (labelSemana) labelSemana.textContent = semanaActualGlobal || "-";
+            const inputSemana = document.getElementById('inputSemana');
+            if (inputSemana && semanaActualGlobal) {
+                inputSemana.value = semanaActualGlobal;
             }
         }
 
-        if (!semanaAUsar) {
-            alert("Espere a que carguen los datos de la semana.");
-            return;
+        function cambiarSemana(delta) {
+            const actual = parseInt(semanaActualGlobal || document.getElementById('inputSemana').value, 10);
+            if (isNaN(actual)) return;
+            let nueva = actual + delta;
+            if (nueva < 1) nueva = 1;
+            if (nueva > 53) nueva = 53;
+            cargarDatos(nueva);
         }
-        
-        window.location.href = `/hgolo/finde?semana=${semanaAUsar}`;
-    }
 
-    // 1. CAPTURAR LO QUE EL SUPERVISOR YA CARGÓ EN PANTALLA
-    function capturarAsignacionesActualesEnPantalla() {
-        const asignacionesActuales = [];
+        function irASemanaInput() {
+            const input = document.getElementById('inputSemana');
+            let val = parseInt(input.value, 10);
+            if (isNaN(val) || val < 1) val = 1;
+            if (val > 53) val = 53;
+            input.value = val;
+            if (String(val) !== String(semanaActualGlobal)) {
+                cargarDatos(val);
+            }
+        }
 
-        document.querySelectorAll('.sector-card').forEach(card => {
-            const sector = card.querySelector('h3').textContent.trim();
-            card.querySelectorAll('.turno-box').forEach(box => {
-                const turnoText = box.querySelector('h4').textContent;
-                let turno = "";
-                if (turnoText.includes("Horario:")) {
-                    turno = turnoText.replace('Horario:', '').trim();
-                } else if (turnoText.includes("Turno:")) {
-                    turno = turnoText.split('|')[0].replace('Turno:', '').trim();
+        function volverSemanaActual() {
+            cargarDatos(semanaDelSistema || null);
+        }
+
+        function irAlistamientoFinde() {
+            let semanaAUsar = semanaActualGlobal;
+            if (!semanaAUsar) {
+                const labelSemana = document.getElementById('labelSemana');
+                if (labelSemana && labelSemana.textContent && labelSemana.textContent !== "-") {
+                    semanaAUsar = labelSemana.textContent.trim();
+                }
+            }
+
+            if (!semanaAUsar) {
+                alert("Espere a que carguen los datos de la semana.");
+                return;
+            }
+
+            window.location.href = `/hgolo/finde?semana=${semanaAUsar}`;
+        }
+
+        async function cargarDatos(semanaSolicitada = null) {
+            try {
+                const url = semanaSolicitada
+                    ? `/api/hgolo/datos?semana=${encodeURIComponent(semanaSolicitada)}`
+                    : `/api/hgolo/datos`;
+
+                const res = await fetch(url);
+                datosGlobales = await res.json();
+
+                if (!semanaDelSistema && !semanaSolicitada && datosGlobales.semana) {
+                    semanaDelSistema = String(datosGlobales.semana).trim();
                 }
 
-                box.querySelectorAll('.fila-operario').forEach(fila => {
-                    const inputVal = fila.querySelector('input')?.value || "";
-                    const select = fila.querySelector('select');
-                    const opNombre = select ? (select.value || select.getAttribute('data-operario-inicial') || "") : "";
-                    
-                    if (opNombre) {
-                        asignacionesActuales.push([parseInt(inputVal) || "", opNombre, turno, sector]);
+                actualizarUISemana(datosGlobales.semana);
+                renderizarUI();
+            } catch (error) {
+                console.error("Error al cargar los datos:", error);
+                alert("Error al conectar con el servidor para cargar los datos.");
+            }
+        }
+
+        function renderizarUI() {
+            const grid = document.getElementById('gridContenedor');
+            grid.innerHTML = "";
+
+            if (!datosGlobales.sectores) return;
+
+            datosGlobales.sectores.forEach(secObj => {
+                const sector = secObj.sector;
+                const tipoHorario = (secObj.tipo_horario || "ROTATIVO").trim().toUpperCase();
+                const esEspecial = (tipoHorario === "CENTRAL");
+                const requiereDotacion = parseInt(secObj.requiere_dotacion) === 1;
+                const esLibre = (requiereDotacion === false || secObj.requiere_dotacion == 0);
+
+                const card = document.createElement('div');
+                card.className = "sector-card";
+                card.innerHTML = `<h3>${sector}</h3>`;
+
+                secObj.turnos.forEach(turno => {
+                    const rawCant = (datosGlobales.dotacion_teorica[sector] && datosGlobales.dotacion_teorica[sector][turno]) || 0;
+                    const cantTeorica = parseInt(rawCant) || 0;
+
+                    let limite = (esEspecial || esLibre) ? 999999 : cantTeorica;
+                    const deshabilitarBoton = (!esEspecial && !esLibre && cantTeorica <= 0);
+
+                    const turnoBox = document.createElement('div');
+                    turnoBox.className = "turno-box";
+                    turnoBox.id = `box_${sector}_${turno}`;
+
+                    let etiquetaTexto = esEspecial ? `Horario: ${turno}` : (esLibre ? `Turno: ${turno}` : `Turno: ${turno} | Dotación programada: ${cantTeorica}`);
+
+                    turnoBox.innerHTML = `
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <h4>${etiquetaTexto}</h4>
+                            <button class="btn-accion" id="btn_${sector}_${turno}" style="font-size: 8pt; padding: 2px 6px; ${deshabilitarBoton ? 'background-color: #e0e0e0; color: #888; cursor: not-allowed;' : ''}"
+                                onclick="intentarAgregarFila('${sector}', '${turno}', ${limite}, ${deshabilitarBoton})">
+                                + Agregar operario
+                            </button>
+                        </div>
+                        <div class="filas-container" id="filas_${sector}_${turno}"></div>
+                    `;
+                    card.appendChild(turnoBox);
+                });
+
+                grid.appendChild(card);
+            });
+
+            if (datosGlobales.asignados) {
+                datosGlobales.asignados.forEach(([id_val, operario, horario, sector]) => {
+                    if (sector && horario) {
+                        agregarFila(sector, horario, id_val, operario);
                     }
                 });
-            });
-        });
-
-        return asignacionesActuales;
-    }
-
-    async function cargarDatos(semanaSolicitada = null, preservarPantalla = false) {
-        try {
-            // Solo preservamos lo de pantalla si estamos recargando la misma semana
-            const asignacionesLocales = preservarPantalla ? capturarAsignacionesActualesEnPantalla() : [];
-
-            const url = semanaSolicitada
-                ? `/api/hgolo/datos?semana=${encodeURIComponent(semanaSolicitada)}`
-                : `/api/hgolo/datos`;
-
-            const res = await fetch(url);
-            datosGlobales = await res.json();
-
-            if (!semanaDelSistema && !semanaSolicitada && datosGlobales.semana) {
-                semanaDelSistema = String(datosGlobales.semana).trim();
             }
 
-            actualizarUISemana(datosGlobales.semana);
-
-            // Si el supervisor ya tenía cargados operarios en pantalla en la misma semana, priorizamos su trabajo
-            if (preservarPantalla && asignacionesLocales.length > 0) {
-                datosGlobales.asignados = asignacionesLocales;
-            }
-
-            renderizarUI();
-        } catch (error) {
-            console.error("Error al cargar los datos:", error);
-            alert("Error al conectar con el servidor para cargar los datos.");
+            actualizarOpcionesSelects();
         }
-    }
 
-    function renderizarUI() {
-    const grid = document.getElementById('gridContenedor');
-    grid.innerHTML = "";
-
-    if (!datosGlobales.sectores) return;
-
-    datosGlobales.sectores.forEach(secObj => {
-        const sector = secObj.sector;
-        const tipoHorario = (secObj.tipo_horario || "ROTATIVO").trim().toUpperCase();
-        const esEspecial = (tipoHorario === "CENTRAL");
-        const requiereDotacion = parseInt(secObj.requiere_dotacion) === 1;
-        const esLibre = (requiereDotacion === false || secObj.requiere_dotacion == 0);
-
-        const card = document.createElement('div');
-        card.className = "sector-card";
-        card.innerHTML = `<h3>${sector}</h3>`;
-
-        secObj.turnos.forEach(turno => {
-            // Se mantiene EXACTAMENTE la dotación teórica original de la base de datos sin alterar
-            const rawCant = (datosGlobales.dotacion_teorica[sector] && datosGlobales.dotacion_teorica[sector][turno]) || 0;
-            const cantTeorica = parseInt(rawCant) || 0;
-
-            // Se libera el límite visual para no restringir la carga al supervisor
-            let limite = (esEspecial || esLibre) ? 999999 : 999999;
-            const deshabilitarBoton = false;
-
-            const turnoBox = document.createElement('div');
-            turnoBox.className = "turno-box";
-            turnoBox.id = `box_${sector}_${turno}`;
-            
-            // Muestra siempre la cantTeorica real de la programación (ej: 0)
-            let etiquetaTexto = esEspecial ? `Horario: ${turno}` : (esLibre ? `Turno: ${turno}` : `Turno: ${turno} | Dotación programada: ${cantTeorica}`);
-
-            turnoBox.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <h4>${etiquetaTexto}</h4>
-                    <div>
-                        <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px; margin-right: 4px; background-color: #f0ad4e; color: white; border: none; border-radius: 3px; cursor: pointer;" 
-                            onclick="moverOperariosDeTurno('${sector}', '${turno}')">
-                            ⇄ Mover grupo
-                        </button>
-                        <button class="btn-accion" id="btn_${sector}_${turno}" style="font-size: 8pt; padding: 2px 6px;" 
-                            onclick="intentarAgregarFila('${sector}', '${turno}', ${limite}, false)">
-                            + Agregar operario
-                        </button>
-                    </div>
-                </div>
-                <div class="filas-container" id="filas_${sector}_${turno}"></div>
-            `;
-            card.appendChild(turnoBox);
-        });
-
-        grid.appendChild(card);
-    });
-
-    // Re-inyectar las filas de operarios preservadas
-    if (datosGlobales.asignados) {
-        datosGlobales.asignados.forEach(([id_val, operario, horario, sector]) => {
-            if (sector && horario) {
-                agregarFila(sector, horario, id_val, operario);
-            }
-        });
-    }
-
-    actualizarOpcionesSelects();
-}
-
-    function moverOperariosDeTurno(sector, turnoOrigen) {
-            const containerOrigen = document.getElementById(`filas_${sector}_${turnoOrigen}`);
-            if (!containerOrigen) return;
-
-            const filasOrigen = containerOrigen.querySelectorAll('.fila-operario');
-            if (filasOrigen.length === 0) {
-                alert("No hay operarios en este turno para mover.");
+        function intentarAgregarFila(sector, turno, limite, deshabilitarBoton) {
+            if (deshabilitarBoton) {
+                alert("No se pueden agregar operarios. La dotación teórica para este turno es 0 o no ha sido cargada.");
                 return;
             }
 
-            const turnosPosibles = [];
-            document.querySelectorAll('#gridContenedor .sector-card').forEach(card => {
-                if (card.querySelector('h3').textContent.trim() === sector) {
-                    card.querySelectorAll('.turno-box').forEach(box => {
-                        const idBox = box.id;
-                        const turnoNombre = idBox.replace(`box_${sector}_`, '');
-                        if (turnoNombre !== turnoOrigen) {
-                            turnosPosibles.push(turnoNombre);
+            const container = document.getElementById(`filas_${sector}_${turno}`);
+            const filasActuales = container.querySelectorAll('.fila-operario').length;
+
+            if (limite < 999999 && filasActuales >= limite) {
+                alert(`No se pueden agregar más operarios. Se alcanzó el límite de la dotación programada (${limite}).`);
+                return;
+            }
+
+            agregarFila(sector, turno, "", "");
+        }
+
+        function agregarFila(sector, turno, idVal = "", operarioVal = "") {
+            const container = document.getElementById(`filas_${sector}_${turno}`);
+            if (!container) return;
+
+            let nombreFinal = (operarioVal || "").trim();
+            if (!nombreFinal && idVal) {
+                nombreFinal = ((datosGlobales.operarios && datosGlobales.operarios[idVal]) || "").trim();
+            }
+
+            const filaDiv = document.createElement('div');
+            filaDiv.className = "fila-operario";
+
+            const inputId = document.createElement('input');
+            inputId.type = "text";
+            inputId.value = idVal;
+            inputId.readOnly = true;
+
+            const selectOp = document.createElement('select');
+            if (nombreFinal) {
+                selectOp.setAttribute('data-operario-inicial', nombreFinal);
+            }
+
+            selectOp.onchange = (e) => {
+                const nombreSel = e.target.value.trim();
+                selectOp.setAttribute('data-operario-inicial', nombreSel);
+
+                const disponibles = datosGlobales.operarios_disponibles || [];
+                const encontrada = disponibles.find(item => {
+                    const nom = (Array.isArray(item) ? item[1] : item.operario) || "";
+                    return nom.trim() === nombreSel;
+                });
+
+                if (encontrada) {
+                    inputId.value = Array.isArray(encontrada) ? encontrada[0] : encontrada.id;
+                } else {
+                    const deTodos = Object.entries(datosGlobales.operarios || {}).find(([id, nom]) => (nom || "").trim() === nombreSel);
+                    inputId.value = deTodos ? deTodos[0] : "";
+                }
+
+                actualizarOpcionesSelects();
+            };
+
+            const btnDel = document.createElement('button');
+            btnDel.className = "btn-eliminar";
+            btnDel.textContent = "Eliminar";
+            btnDel.onclick = () => {
+                filaDiv.remove();
+                actualizarOpcionesSelects();
+            };
+
+            filaDiv.appendChild(inputId);
+            filaDiv.appendChild(selectOp);
+            filaDiv.appendChild(btnDel);
+
+            container.appendChild(filaDiv);
+
+            actualizarOpcionesSelects();
+
+            if (nombreFinal) {
+                selectOp.value = nombreFinal;
+            }
+        }
+
+        function actualizarOpcionesSelects() {
+            const seleccionadosEnPantalla = new Set();
+
+            document.querySelectorAll('.fila-operario select').forEach(sel => {
+                const val = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
+                if (val) seleccionadosEnPantalla.add(val);
+            });
+
+            const libres = datosGlobales.operarios_disponibles || [];
+
+            document.querySelectorAll('.fila-operario select').forEach(sel => {
+                let valorActual = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
+
+                sel.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
+
+                let encontradoEnOptions = false;
+
+                libres.forEach(item => {
+                    const nombreRaw = Array.isArray(item) ? item[1] : (item.operario || item);
+                    const nombre = nombreRaw ? nombreRaw.trim() : '';
+
+                    if (!nombre) return;
+
+                    if (!seleccionadosEnPantalla.has(nombre) || nombre === valorActual) {
+                        const opt = document.createElement('option');
+                        opt.value = nombre;
+                        opt.textContent = nombre;
+
+                        if (nombre === valorActual) {
+                            opt.selected = true;
+                            encontradoEnOptions = true;
                         }
-                    });
-                }
-            });
-
-            if (turnosPosibles.length === 0) return;
-
-            let mensaje = `Seleccione el turno destino para mover los ${filasOrigen.length} operarios:\n\n`;
-            turnosPosibles.forEach((t, index) => {
-                mensaje += `${index + 1}. ${t}\n`;
-            });
-
-            const opcion = prompt(mensaje, "1");
-            if (!opcion) return;
-
-            const idxSeleccionado = parseInt(opcion) - 1;
-            if (isNaN(idxSeleccionado) || idxSeleccionado < 0 || idxSeleccionado >= turnosPosibles.length) {
-                alert("Opción no válida.");
-                return;
-            }
-
-            const turnoDestino = turnosPosibles[idxSeleccionado];
-
-            filasOrigen.forEach(fila => {
-                const inputId = fila.querySelector('input')?.value || "";
-                const select = fila.querySelector('select');
-                const nombreOp = select ? (select.value || select.getAttribute('data-operario-inicial') || "") : "";
-
-                if (nombreOp) {
-                    agregarFila(sector, turnoDestino, inputId, nombreOp);
-                }
-            });
-
-            containerOrigen.innerHTML = "";
-            actualizarOpcionesSelects();
-        }
-
-    function intentarAgregarFila(sector, turno, limite, deshabilitarBoton) {
-        if (deshabilitarBoton) {
-            alert("No se pueden agregar operarios. La dotación teórica para este turno es 0 o no ha sido cargada.");
-            return;
-        }
-
-        const container = document.getElementById(`filas_${sector}_${turno}`);
-        const filasActuales = container ? container.querySelectorAll('.fila-operario').length : 0;
-
-        if (limite < 999999 && filasActuales >= limite) {
-            alert(`No se pueden agregar más operarios. Se alcanzó el límite de la dotación programada (${limite}).`);
-            return;
-        }
-
-        agregarFila(sector, turno, "", "");
-    }
-
-    function agregarFila(sector, turno, idVal = "", operarioVal = "") {
-        const container = document.getElementById(`filas_${sector}_${turno}`);
-        if (!container) return;
-
-        let nombreFinal = (operarioVal || "").trim();
-        if (!nombreFinal && idVal) {
-            nombreFinal = ((datosGlobales.operarios && datosGlobales.operarios[idVal]) || "").trim();
-        }
-
-        const filaDiv = document.createElement('div');
-        filaDiv.className = "fila-operario";
-
-        const inputId = document.createElement('input');
-        inputId.type = "text";
-        inputId.value = idVal;
-        inputId.readOnly = true;
-
-        const selectOp = document.createElement('select');
-        if (nombreFinal) {
-            selectOp.setAttribute('data-operario-inicial', nombreFinal);
-        }
-
-        selectOp.onchange = (e) => {
-            const nombreSel = e.target.value.trim();
-            selectOp.setAttribute('data-operario-inicial', nombreSel);
-
-            const disponibles = datosGlobales.operarios_disponibles || [];
-            const encontrada = disponibles.find(item => {
-                const nom = (Array.isArray(item) ? item[1] : item.operario) || "";
-                return nom.trim() === nombreSel;
-            });
-
-            if (encontrada) {
-                inputId.value = Array.isArray(encontrada) ? encontrada[0] : encontrada.id;
-            } else {
-                const deTodos = Object.entries(datosGlobales.operarios || {}).find(([id, nom]) => (nom || "").trim() === nombreSel);
-                inputId.value = deTodos ? deTodos[0] : "";
-            }
-            
-            actualizarOpcionesSelects();
-        };
-
-        const btnDel = document.createElement('button');
-        btnDel.className = "btn-eliminar";
-        btnDel.textContent = "Eliminar";
-        btnDel.onclick = () => {
-            filaDiv.remove();
-            actualizarOpcionesSelects();
-        };
-
-        filaDiv.appendChild(inputId);
-        filaDiv.appendChild(selectOp);
-        filaDiv.appendChild(btnDel);
-
-        container.appendChild(filaDiv);
-        
-        actualizarOpcionesSelects();
-
-        if (nombreFinal) {
-            selectOp.value = nombreFinal;
-        }
-    }
-
-    function actualizarOpcionesSelects() {
-        const seleccionadosEnPantalla = new Set();
-
-        document.querySelectorAll('.fila-operario select').forEach(sel => {
-            const val = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
-            if (val) seleccionadosEnPantalla.add(val);
-        });
-
-        const libres = datosGlobales.operarios_disponibles || [];
-
-        document.querySelectorAll('.fila-operario select').forEach(sel => {
-            let valorActual = (sel.value || sel.getAttribute('data-operario-inicial') || '').trim();
-
-            sel.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
-
-            let encontradoEnOptions = false;
-
-            libres.forEach(item => {
-                const nombreRaw = Array.isArray(item) ? item[1] : (item.operario || item);
-                const nombre = nombreRaw ? nombreRaw.trim() : '';
-
-                if (!nombre) return;
-
-                if (!seleccionadosEnPantalla.has(nombre) || nombre === valorActual) {
-                    const opt = document.createElement('option');
-                    opt.value = nombre;
-                    opt.textContent = nombre;
-
-                    if (nombre === valorActual) {
-                        opt.selected = true;
-                        encontradoEnOptions = true;
+                        sel.appendChild(opt);
                     }
+                });
+
+                if (valorActual && !encontradoEnOptions) {
+                    const opt = document.createElement('option');
+                    opt.value = valorActual;
+                    opt.textContent = valorActual;
+                    opt.selected = true;
                     sel.appendChild(opt);
                 }
+
+                if (valorActual) {
+                    sel.value = valorActual;
+                }
+            });
+        }
+
+        function exportarPDF() {
+            if (!semanaActualGlobal) {
+                alert("No hay una semana seleccionada para exportar.");
+                return;
+            }
+            window.location.href = `/api/hgolo/exportar-pdf?semana=${semanaActualGlobal}`;
+        }
+
+        async function guardarDatos() {
+            let registros = [];
+
+            document.querySelectorAll('.sector-card').forEach(card => {
+                const sector = card.querySelector('h3').textContent.trim();
+                card.querySelectorAll('.turno-box').forEach(box => {
+                    const turnoText = box.querySelector('h4').textContent;
+                    let turno = "";
+                    if (turnoText.includes("Horario:")) {
+                        turno = turnoText.replace('Horario:', '').trim();
+                    } else if (turnoText.includes("Turno:")) {
+                        turno = turnoText.split('|')[0].replace('Turno:', '').trim();
+                    }
+
+                    box.querySelectorAll('.fila-operario').forEach(fila => {
+                        const idVal = fila.querySelector('input').value;
+                        const opNombre = fila.querySelector('select').value;
+                        if (idVal && opNombre) {
+                            registros.push([parseInt(idVal), opNombre, turno, sector]);
+                        }
+                    });
+                });
             });
 
-            if (valorActual && !encontradoEnOptions) {
-                const opt = document.createElement('option');
-                opt.value = valorActual;
-                opt.textContent = valorActual;
-                opt.selected = true;
-                sel.appendChild(opt);
-            }
+            try {
+                const res = await fetch('/api/hgolo/guardar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ semana: semanaActualGlobal, registros: registros })
+                });
 
-            if (valorActual) {
-                sel.value = valorActual;
+                const r = await res.json();
+                if (r.status === 'ok') {
+                    alert("Datos guardados correctamente.");
+                    cargarDatos(semanaActualGlobal);
+                } else {
+                    alert("Error al guardar.");
+                }
+            } catch (error) {
+                console.error("Error al guardar:", error);
+                alert("Ocurrió un error al intentar guardar los datos.");
             }
-        });
-    }
-
-    function exportarPDF() {
-        if (!semanaActualGlobal) {
-            alert("No hay una semana seleccionada para exportar.");
-            return;
         }
-        window.location.href = `/api/hgolo/exportar-pdf?semana=${semanaActualGlobal}`;
-    }
 
-    async function guardarDatos() {
-        const registros = capturarAsignacionesActualesEnPantalla();
-
-        try {
-            const res = await fetch('/api/hgolo/guardar', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ semana: semanaActualGlobal, registros: registros })
-            });
-
-            const r = await res.json();
-            if(r.status === 'ok') {
-                alert("Datos guardados correctamente.");
-                cargarDatos(semanaActualGlobal, false);
-            } else {
-                alert("Error al guardar.");
-            }
-        } catch (error) {
-            console.error("Error al guardar:", error);
-            alert("Ocurrió un error al intentar guardar los datos.");
-        }
-    }
-
-    window.onload = init;
-</script>
+        window.onload = init;
+    </script>
 </body>
 </html>
