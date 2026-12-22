@@ -35,13 +35,19 @@ class TrabajadoresModel:
 
             if tiene_calif:
                 query = f"""
-                    SELECT id, COALESCE(calificacion_mano_obra::text, 'MOD'), COALESCE(operario::text, '')
+                    SELECT
+                        id AS id,
+                        COALESCE(calificacion_mano_obra::text, 'MOD') AS calificacion_mano_obra,
+                        COALESCE(operario::text, '') AS operario
                     FROM {tabla}
                     WHERE 1=1
                 """
             else:
                 query = f"""
-                    SELECT id, 'MOI', COALESCE(operario::text, '')
+                    SELECT
+                        id AS id,
+                        'MOI' AS calificacion_mano_obra,
+                        COALESCE(operario::text, '') AS operario
                     FROM {tabla}
                     WHERE 1=1
                 """
@@ -57,11 +63,10 @@ class TrabajadoresModel:
             resultado = []
             for f in filas:
                 if isinstance(f, dict):
-                    vals = list(f.values())
                     resultado.append({
-                        "id": vals[0],
-                        "calificacion_mano_obra": vals[1],
-                        "operario": vals[2],
+                        "id": f.get("id"),
+                        "calificacion_mano_obra": f.get("calificacion_mano_obra", "MOD" if tiene_calif else "MOI"),
+                        "operario": f.get("operario", ""),
                     })
                 else:
                     resultado.append({
@@ -74,7 +79,7 @@ class TrabajadoresModel:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
             print(f"Error al listar trabajadores en {tabla}: {e}")
-            return []
+            raise
         finally:
             if cursor:
                 cursor.close()
