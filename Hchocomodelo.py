@@ -27,24 +27,49 @@ class Modelohchoco(modeloprincipal):
 
         self.operarios_dict = {}
         self.operarios_asignados = {}
-        self._cache_modymoi = None
+        self._cache_modymoi = {}
         self._cache_turnos = None
 
-    def _leer_modymoi_completo(self):
-        """Lee la tabla modymoi UNA sola vez por instancia para alimentar todos los métodos."""
-        if self._cache_modymoi is not None:
-            return self._cache_modymoi
+    def _normalizar_semana_anio(self, semana, anio=None):
+        anio_val = int(anio) if anio is not None else date.today().year
+        if semana is None or str(semana).strip() == "":
+            return None, anio_val
+        try:
+            return int(str(semana).strip()), anio_val
+        except ValueError:
+            return None, anio_val
+
+    def _leer_modymoi_completo(self, semana=None, anio=None):
+        """Lee el padrón modymoi unido con modymoi_semanal para la semana dada (con caché)."""
+        sem_int, anio_int = self._normalizar_semana_anio(semana, anio)
+        clave_cache = (sem_int, anio_int)
+        if clave_cache in self._cache_modymoi:
+            return self._cache_modymoi[clave_cache]
 
         cursor = self.conexion_db.cursor()
-        cursor.execute(
-            """
-            SELECT id, operario, "Horario", "Sector", "Planta", semana
-            FROM modymoi
-            ORDER BY operario ASC
-            """
-        )
+        if sem_int is not None:
+            cursor.execute(
+                """
+                SELECT m.id, m.operario, s.horario, s.sector, s.planta, s.semana
+                FROM modymoi m
+                LEFT JOIN modymoi_semanal s
+                  ON s.operario_id = m.id AND s.semana = %s AND s.anio = %s
+                ORDER BY m.operario ASC
+                """,
+                (sem_int, anio_int),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT m.id, m.operario, s.horario, s.sector, s.planta, s.semana
+                FROM modymoi m
+                LEFT JOIN modymoi_semanal s
+                  ON s.operario_id = m.id
+                ORDER BY m.operario ASC
+                """
+            )
         filas = _filas(cursor)
-        self._cache_modymoi = filas
+        self._cache_modymoi[clave_cache] = filas
         self.operarios_dict = {r[0]: r[1] for r in filas if r[1]}
         return filas
 
@@ -71,8 +96,6 @@ class Modelohchoco(modeloprincipal):
                 """
             )
             filas = _filas(cursor) or []
-            # Devolvemos (nombre_sector, tipo_horario, requiere_dotacion) para mantener
-            # intacto el desempaquetado en /api/hchoco/datos
             return [(r[0], r[1], r[2]) for r in filas]
         except Exception as e:
             print(f"Error al obtener sectores de chocolates: {e}")
@@ -121,13 +144,13 @@ class Modelohchoco(modeloprincipal):
             print(f"Error al obtener dotación teórica: {e}")
             return {}
 
-    def obtener_operarios_asignados_en_otro_sector(self, semana):
+    def obtener_operarios_asignados_en_otro_sector(self, semana, anio=None):
         """Devuelve IDs de operarios que ya tienen sector asignado en una semana"""
         sem_str = str(semana).strip()
         if sem_str in self.operarios_asignados:
             return self.operarios_asignados[sem_str]
 
-        filas = self._leer_modymoi_completo()
+        filas = self._leer_modymoi_completo(semana=semana, anio=anio)
         asignados = set(
             r[0]
             for r in filas
@@ -138,12 +161,15 @@ class Modelohchoco(modeloprincipal):
         self.operarios_asignados[sem_str] = asignados
         return asignados
 
-    def obtener_operarios_disponibles(self, semana=None):
-        """Devuelve todos los operarios que no están asignados ni a un Sector ni a una Planta (sin re-consultar BD)."""
+    def obtener_operarios_disponibles(self, semana=None, anio=None):
+        """Devuelve todos los operarios que no están asignados ni a un Sector ni a una Planta en esa semana."""
         try:
-            filas = self._leer_modymoi_completo()
+            filas = self._leer_modymoi_completo(semana=semana, anio=anio)
             resultado = []
+            vistas = set()
             for id_op, operario, _, sector, planta, _ in filas:
+                if id_op in vistas:
+                    continue
                 op_str = (operario or "").strip()
                 if not op_str:
                     continue
@@ -151,15 +177,16 @@ class Modelohchoco(modeloprincipal):
                 pla_str = (planta or "").strip().lower()
                 if sec_str in ("", "null") and pla_str in ("", "null"):
                     resultado.append((id_op, operario))
+                    vistas.add(id_op)
             return resultado
         except Exception as e:
             print(f"Error al obtener operarios disponibles: {e}")
             return []
 
-    def obtener_datos_semana(self, semana):
-        """Devuelve los operarios asignados a Chocolates para la semana dada (sin re-consultar BD)."""
+    def obtener_datos_semana(self, semana, anio=None):
+        """Devuelve los operarios asignados a Chocolates para la semana dada."""
         sem_str = str(semana).strip()
-        filas = self._leer_modymoi_completo()
+        filas = self._leer_modymoi_completo(semana=semana, anio=anio)
         resultado = []
         for id_op, operario, horario, sector, planta, sem_row in filas:
             if (
@@ -177,12 +204,12 @@ class Modelohchoco(modeloprincipal):
 
         cursor.execute(
             """
-            SELECT id, operario, horariofinde, sectorfinde 
-            FROM modymoi 
+            SELECT id, operario, horariofinde, sectorfinde
+            FROM modymoi
             WHERE semana = %s
-              AND sectorfinde IS NOT NULL 
+              AND sectorfinde IS NOT NULL
               AND TRIM(sectorfinde) != ''
-              AND operario IS NOT NULL 
+              AND operario IS NOT NULL
               AND TRIM(operario) != ''
             """,
             (semana_str,),
@@ -190,68 +217,99 @@ class Modelohchoco(modeloprincipal):
 
         return _filas(cursor)
 
-    def guardar_operario(self, id_val, operario, horario, sector, semana, hacer_commit=True):
-        """Guarda o actualiza las columnas Horario, Sector, Planta y semana"""
+    def guardar_operario(self, id_val, operario, horario, sector, semana, hacer_commit=True, anio=None):
+        """Inserta o actualiza la asignación semanal en modymoi_semanal sin pisar otras semanas."""
+        sem_int, anio_int = self._normalizar_semana_anio(semana, anio)
+        if sem_int is None:
+            raise ValueError(f"Semana inválida: {semana}")
+
         cursor = self.conexion_db.cursor()
         cursor.execute(
             """
-            UPDATE modymoi
-            SET operario = %s, "Horario" = %s, "Sector" = %s, "Planta" = 'Chocolates', semana = %s
-            WHERE id = %s
+            INSERT INTO modymoi_semanal (operario_id, anio, semana, horario, sector, planta)
+            VALUES (%s, %s, %s, %s, %s, 'Chocolates')
+            ON CONFLICT (operario_id, anio, semana)
+            DO UPDATE SET
+                horario = EXCLUDED.horario,
+                sector = EXCLUDED.sector,
+                planta = EXCLUDED.planta,
+                fecha_actualizacion = CURRENT_TIMESTAMP
             """,
-            (operario, horario, sector, str(semana), id_val),
+            (int(id_val), anio_int, sem_int, horario, sector),
         )
         if hacer_commit:
             self.conexion_db.commit()
 
         self.operarios_dict[id_val] = operario
-        self._cache_modymoi = None
-        if semana in self.operarios_asignados:
-            self.operarios_asignados[semana].add(id_val)
+        self._cache_modymoi.clear()
+        sem_str = str(sem_int)
+        if sem_str in self.operarios_asignados:
+            self.operarios_asignados[sem_str].add(id_val)
 
-    def limpiar_operario(self, id_val, hacer_commit=True):
-        """Elimina la asignación de un operario blanqueando Horario, Sector y Planta"""
+    def limpiar_operario(self, id_val, semana=None, anio=None, hacer_commit=True):
+        """Elimina la asignación de un operario en modymoi_semanal para la semana dada."""
+        sem_int, anio_int = self._normalizar_semana_anio(semana, anio)
         cursor = self.conexion_db.cursor()
-        cursor.execute(
-            """
-            UPDATE modymoi
-            SET "Horario" = '', "Sector" = '', "Planta" = ''
-            WHERE id = %s
-            """,
-            (id_val,),
-        )
+        if sem_int is not None:
+            cursor.execute(
+                """
+                DELETE FROM modymoi_semanal
+                WHERE operario_id = %s AND semana = %s AND anio = %s
+                """,
+                (int(id_val), sem_int, anio_int),
+            )
+        else:
+            cursor.execute(
+                """
+                DELETE FROM modymoi_semanal
+                WHERE operario_id = %s
+                """,
+                (int(id_val),),
+            )
         if hacer_commit:
             self.conexion_db.commit()
 
-        self._cache_modymoi = None
-        for semana, asignados in self.operarios_asignados.items():
-            asignados.discard(id_val)
+        self._cache_modymoi.clear()
+        if sem_int is not None:
+            sem_str = str(sem_int)
+            if sem_str in self.operarios_asignados:
+                self.operarios_asignados[sem_str].discard(id_val)
+        else:
+            for asignados in self.operarios_asignados.values():
+                asignados.discard(id_val)
 
-    def guardar_datos_semana(self, semana, registros_pantalla):
-        """Guarda toda la grilla semanal en una única transacción (1 solo commit)."""
+    def guardar_datos_semana(self, semana, registros_pantalla, anio=None):
+        """Guarda toda la grilla semanal en modymoi_semanal en una única transacción (1 solo commit)."""
+        sem_int, anio_int = self._normalizar_semana_anio(semana, anio)
+        if sem_int is None:
+            raise ValueError(f"Semana inválida: {semana}")
+
         cursor = self.conexion_db.cursor()
-        sem_val = str(semana).strip()
-
-        # Limpieza de semanas anteriores solo al guardar
-        self.eliminar_datos_semanas_anteriores(semana_actual=sem_val)
-
         cursor.execute(
             """
-            SELECT id 
-            FROM modymoi 
-            WHERE semana = %s AND LOWER(TRIM("Planta")) IN ('chocolates', 'chocolate')
+            SELECT operario_id
+            FROM modymoi_semanal
+            WHERE semana = %s AND anio = %s AND LOWER(TRIM(planta)) IN ('chocolates', 'chocolate')
             """,
-            (sem_val,),
+            (sem_int, anio_int),
         )
         ids_previos_en_bd = set(row[0] for row in _filas(cursor))
         ids_actuales_en_pantalla = set(r[0] for r in registros_pantalla)
         ids_a_limpiar = ids_previos_en_bd - ids_actuales_en_pantalla
 
         for id_old in ids_a_limpiar:
-            self.limpiar_operario(id_old, hacer_commit=False)
+            self.limpiar_operario(id_old, semana=sem_int, anio=anio_int, hacer_commit=False)
 
         for id_op, operario_nombre, turno, sector in registros_pantalla:
-            self.guardar_operario(id_op, operario_nombre, turno, sector, sem_val, hacer_commit=False)
+            self.guardar_operario(
+                id_op,
+                operario_nombre,
+                turno,
+                sector,
+                sem_int,
+                hacer_commit=False,
+                anio=anio_int,
+            )
 
         self.conexion_db.commit()
 

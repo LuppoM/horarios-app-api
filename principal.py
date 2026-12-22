@@ -1,20 +1,26 @@
 from datetime import date
 from io import BytesIO
 import os
-from typing import Optional
+from typing import List, Optional
 
-from fastapi import Body, FastAPI, Request, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from pydantic import BaseModel
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+import abmusuariosmodelo
 import conexion
+import sectoresmodelo as modelo_sectores
+import tipohorariosmodelo as modelo_tipohorarios
+import usuariosmodelo
 from abmmodelo import abmmodmoimodelo
 from dtprogramadamodelo import ModeloDTProgramadaWeb
 from Hchocomodelo import ModeloHChocoWeb
@@ -22,18 +28,13 @@ from hchocofindemodelo import ModeloHChocoFindeWeb
 from hgolofindemodelo import ModeloHGoloFindeWeb
 from hgolomodelo import ModeloHGoloWeb
 from mecanicosmodelo import ModeloMecanicosWeb
-from modmoimodelo import ModMoiModel
-from principalmodelo import modeloprincipal
-import sectoresmodelo as modelo_sectores
-import tipohorariosmodelo as modelo_tipohorarios
-from pydantic import BaseModel
-from usuariosmodelo import verificar_requiere_clave, validar_usuario
-import abmusuariosmodelo
 from modelocalidad import ModeloAnalistasCalidadWeb
 from modelodepositomp import ModeloDepositoMPWeb
 from modelodepositopt import ModeloDepositoPTWeb
-import usuariosmodelo
-from typing import Optional, List
+from modmoimodelo import ModMoiModel
+from principalmodelo import modeloprincipal
+from usuariosmodelo import validar_usuario, verificar_requiere_clave
+
 
 modelo_dtprog = ModeloDTProgramadaWeb()
 app = FastAPI(title="ARMADO DE HORARIOS")
@@ -52,19 +53,22 @@ app.mount("/archivos", StaticFiles(directory=os.path.join(BASE_DIR, "archivos"))
 
 def semana_objetivo_por_defecto() -> str:
     """Obtiene la semana activa actual según la regla operativa."""
-    return str(
-        modelo_dtprog.obtener_numero_semana_personalizado(date.today())
-    )
+    return str(modelo_dtprog.obtener_numero_semana_personalizado(date.today()))
+
 
 class LoginRequest(BaseModel):
     usuario: str
     clave: str = ""
 
+
 class UsuarioABMRequest(BaseModel):
     usuario: str
     area: str
-    requiere_contrasena: bool = False
+    requiere_contrasena: bool = True
     contrasena: Optional[str] = None
+    permisos: Optional[List[str]] = None
+
+
 def _armar_sectores_info_area(modelo, sectores_raw):
     cache_turnos = {}
     sectores_info = []
@@ -74,7 +78,11 @@ def _armar_sectores_info_area(modelo, sectores_raw):
         if t_horario not in cache_turnos:
             turnos = modelo.obtener_turnos_por_tipo(t_horario)
             if not turnos:
-                turnos = ["08:00 a 16:00"] if t_horario == "CENTRAL" else ["06:00 a 14:00", "14:00 a 22:00", "22:00 a 06:00"]
+                turnos = (
+                    ["08:00 a 16:00"]
+                    if t_horario == "CENTRAL"
+                    else ["06:00 a 14:00", "14:00 a 22:00", "22:00 a 06:00"]
+                )
             cache_turnos[t_horario] = turnos
         sectores_info.append({
             "sector": sec,
@@ -83,9 +91,12 @@ def _armar_sectores_info_area(modelo, sectores_raw):
             "turnos": cache_turnos[t_horario],
         })
     return sectores_info
+
+
 # ==========================================
 # 1. VISTAS HTML PRINCIPALES (GENERAL)
 # ==========================================
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     modelo_base = modeloprincipal()
@@ -94,11 +105,9 @@ def home(request: Request):
 
     try:
         semana_calculada = str(modelo_base.obtener_numero_semana_personalizado())
-        modelo_base.eliminar_datos_semanas_anteriores(semana_actual=semana_calculada)
-
+        # No se ejecuta eliminar_datos_semanas_anteriores para conservar el historial multi-semana
         if semana_calculada:
             info_estado = modelo_base.obtener_estado_programacion(semana_calculada)
-
     except Exception as e:
         print(f"Error al ejecutar inicio: {e}")
         try:
@@ -207,17 +216,20 @@ def api_obtener_modmoi(
     columna: str = None,
     filtro: str = None,
     area: str = None,
+    semana: Optional[int] = None,
 ):
     modelo = ModMoiModel()
     try:
         columnas, datos = modelo.obtener_datos(
             filtro_columna=columna,
             filtro_valor=filtro,
+            semana_actual=semana,
             area=area,
             vista=vista,
         )
 
         mod_count, moi_count = modelo.contar_mano_de_obra(
+            semana_actual=semana,
             vista=vista,
             area=area,
         )
@@ -236,10 +248,18 @@ def api_obtener_modmoi(
 
 
 @app.get("/api/modmoi/exportar-excel")
-def api_exportar_excel(vista: str = "Semana", area: str = None):
+def api_exportar_excel(
+    vista: str = "Semana",
+    area: str = None,
+    semana: Optional[int] = None,
+):
     modelo = ModMoiModel()
     try:
-        semana_actual = modelo.obtener_numero_semana_personalizado(date.today())
+        semana_actual = (
+            semana
+            if semana is not None
+            else modelo.obtener_numero_semana_personalizado(date.today())
+        )
 
         columnas, datos = modelo.obtener_datos(
             semana_actual=semana_actual,
@@ -449,6 +469,7 @@ def api_limpiar_semanas_manual():
     finally:
         modelo.cerrar_conexion()
 
+
 # ==========================================
 # 3. MÓDULO: SECTORES
 # ==========================================
@@ -461,7 +482,7 @@ def api_obtener_sectores():
     return {
         "columnas": columnas,
         "datos": filas,
-        "tipos_horario": tipos_horario
+        "tipos_horario": tipos_horario,
     }
 
 
@@ -508,7 +529,7 @@ def api_obtener_tipos_horarios():
     columnas = ["ID", "Tipo", "Horarios / Turnos"]
     return {
         "columnas": columnas,
-        "datos": filas
+        "datos": filas,
     }
 
 
@@ -560,16 +581,14 @@ def api_obtener_dtprogramada(semana: Optional[str] = None):
     semana_limpia = str(semana).strip()
 
     try:
-        # Instanciamos modeloprincipal para consultar el estado
         modelo_base = modeloprincipal()
         info_estado = modelo_base.obtener_estado_programacion(semana_limpia)
-        
+
         estado_str = info_estado.get("estado", "PENDIENTE")
-        es_finalizado = (estado_str == "FINALIZADO")
+        es_finalizado = estado_str == "FINALIZADO"
         modificado_por = info_estado.get("modificado_por", "")
         fecha_modificacion = info_estado.get("fecha_modificacion", "")
 
-        # Cargar estructuras con modelo_dtprog
         sectores_choco = modelo_dtprog.obtener_sectores_rotativos_por_planta("Chocolate")
         sectores_golo = modelo_dtprog.obtener_sectores_rotativos_por_planta("Golosinas")
         turnos = modelo_dtprog.obtener_turnos_por_tipo("ROTATIVO")
@@ -584,7 +603,7 @@ def api_obtener_dtprogramada(semana: Optional[str] = None):
             "turnos": turnos,
             "sectores_chocolate": sectores_choco,
             "sectores_golosinas": sectores_golo,
-            "dotaciones": dotaciones
+            "dotaciones": dotaciones,
         }
     except Exception as e:
         print(f"Error cargando estructuras de dtprogramada: {e}")
@@ -597,9 +616,10 @@ def api_obtener_dtprogramada(semana: Optional[str] = None):
             "turnos": [],
             "sectores_chocolate": [],
             "sectores_golosinas": [],
-            "dotaciones": {}
+            "dotaciones": {},
         }
-    
+
+
 @app.post("/api/dtprogramada/guardar")
 def api_guardar_dtprogramada(payload: dict = Body(...)):
     semana = payload.get("semana")
@@ -614,26 +634,30 @@ def api_guardar_dtprogramada(payload: dict = Body(...)):
 
     try:
         exito, mensaje = modelo_dtprog.guardar_dotaciones(semana, datos)
-        
+
         if exito:
-            # Actualizamos la tabla estados_programacion
             conn = None
             cursor = None
             try:
                 conn = conexion.obtener_conexion()
                 cursor = conn.cursor()
-                cursor.execute("""
+                cursor.execute(
+                    """
                     INSERT INTO estados_programacion (semana, estado, modificado_por, fecha_modificacion)
                     VALUES (%s, 'FINALIZADO', %s, NOW())
-                    ON CONFLICT (semana) 
+                    ON CONFLICT (semana)
                     DO UPDATE SET estado = 'FINALIZADO', modificado_por = EXCLUDED.modificado_por, fecha_modificacion = NOW();
-                """, (str(semana).strip(), usuario))
+                    """,
+                    (str(semana).strip(), usuario),
+                )
                 conn.commit()
             except Exception as e_st:
                 print(f"Error actualizando estado_programacion: {e_st}")
             finally:
-                if cursor: cursor.close()
-                if conn: conn.close()
+                if cursor:
+                    cursor.close()
+                if conn:
+                    conn.close()
 
             return {"status": "ok", "message": f"Dotación guardada correctamente para la Semana {semana}."}
         else:
@@ -651,11 +675,15 @@ def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optio
     try:
         sectores_choco = modelo_dtprog.obtener_sectores_rotativos_por_planta("Chocolate")
         sectores_golo = modelo_dtprog.obtener_sectores_rotativos_por_planta("Golosinas")
-        turnos = modelo_dtprog.obtener_turnos_por_tipo("ROTATIVO") or ["06:00 a 14:00", "14:00 a 22:00", "22:00 a 06:00"]
+        turnos = modelo_dtprog.obtener_turnos_por_tipo("ROTATIVO") or [
+            "06:00 a 14:00",
+            "14:00 a 22:00",
+            "22:00 a 06:00",
+        ]
         dotaciones = modelo_dtprog.obtener_dotaciones_semana(semana)
 
         planta_norm = (planta or "ambas").strip().lower()
-        
+
         if planta_norm in ["chocolates", "choco", "chocolate"]:
             sectores_filtrados = [("CHOCOLATES", sectores_choco, "Chocolate")]
             titulo_planta = "PLANTA CHOCOLATES"
@@ -663,7 +691,10 @@ def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optio
             sectores_filtrados = [("GOLOSINAS", sectores_golo, "Golosinas")]
             titulo_planta = "PLANTA GOLOSINAS"
         else:
-            sectores_filtrados = [("CHOCOLATES", sectores_choco, "Chocolate"), ("GOLOSINAS", sectores_golo, "Golosinas")]
+            sectores_filtrados = [
+                ("CHOCOLATES", sectores_choco, "Chocolate"),
+                ("GOLOSINAS", sectores_golo, "Golosinas"),
+            ]
             titulo_planta = "CONSOLIDADO AMBAS PLANTAS"
 
         output = BytesIO()
@@ -705,7 +736,11 @@ def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optio
             dot_planta = dotaciones.get(clave_planta, {})
 
             for s in lista_sectores:
-                nombre_sec = s.get("nombre_sector") if isinstance(s, dict) else (s[0] if isinstance(s, (list, tuple)) else str(s))
+                nombre_sec = (
+                    s.get("nombre_sector")
+                    if isinstance(s, dict)
+                    else (s[0] if isinstance(s, (list, tuple)) else str(s))
+                )
                 nombre_sec_clean = str(nombre_sec).strip()
 
                 fila = [nombre_sec_clean]
@@ -749,140 +784,6 @@ def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optio
     except Exception as e:
         print(f"Error al generar PDF de dotación programada: {e}")
         return {"error": str(e)}
-# ==========================================
-# 5.1. EXPORTACIÓN PDF: DOTACIÓN PROGRAMADA
-# ==========================================
-
-@app.get("/api/dtprogramada/exportar-pdf")
-@app.get("/generar_dt_pdf")
-def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optional[str] = None):
-    """
-    Genera y descarga un reporte PDF con la Dotación Programada.
-    Parámetros:
-      - planta: 'chocolates', 'golosinas' o 'ambas' (por defecto)
-      - semana: Número de semana (si se omite, calcula la semana activa)
-    """
-    if not semana or semana.lower() == "none" or semana.strip() == "":
-        semana = semana_objetivo_por_defecto()
-
-    try:
-        # 1. Obtener datos desde el modelo de Dotación Programada
-        sectores_choco = modelo_dtprog.obtener_sectores_rotativos_por_planta("Chocolate")
-        sectores_golo = modelo_dtprog.obtener_sectores_rotativos_por_planta("Golosinas")
-        turnos = modelo_dtprog.obtener_turnos_por_tipo("ROTATIVO") or ["06:00 a 14:00", "14:00 a 22:00", "22:00 a 06:00"]
-        dotaciones = modelo_dtprog.obtener_dotaciones_semana(semana)
-
-        # 2. Filtrar sectores según la planta solicitada
-        planta_norm = (planta or "ambas").strip().lower()
-        
-        if planta_norm in ["chocolates", "choco", "chocolate"]:
-            sectores_filtrados = [("CHOCOLATES", sectores_choco)]
-            titulo_planta = "PLANTA CHOCOLATES"
-        elif planta_norm in ["golosinas", "golo"]:
-            sectores_filtrados = [("GOLOSINAS", sectores_golo)]
-            titulo_planta = "PLANTA GOLOSINAS"
-        else:
-            sectores_filtrados = [("CHOCOLATES", sectores_choco), ("GOLOSINAS", sectores_golo)]
-            titulo_planta = "CONSOLIDADO AMBAS PLANTAS"
-
-        # Map de dotaciones guardadas por (sector, turno)
-        map_dotacion = {}
-        for reg in dotaciones:
-            # Asumiendo estructura de tu modelo o tuplas
-            if isinstance(reg, dict):
-                sec, tur, cant = reg.get("sector"), reg.get("turno"), reg.get("cantidad", 0)
-            elif len(reg) >= 3:
-                sec, tur, cant = reg[0], reg[1], reg[2]
-            else:
-                continue
-            map_dotacion[(str(sec).strip().upper(), str(tur).strip())] = cant
-
-        # 3. Armar documento ReportLab
-        output = BytesIO()
-        doc = SimpleDocTemplate(
-            output,
-            pagesize=A4,
-            rightMargin=30,
-            leftMargin=30,
-            topMargin=30,
-            bottomMargin=30,
-        )
-        elements = []
-        styles = getSampleStyleSheet()
-
-        # Encabezado principal
-        elements.append(
-            Paragraph(
-                f"<b>DOTACIÓN PROGRAMADA POR TURNO - SEMANA {semana}</b>",
-                styles["Title"],
-            )
-        )
-        elements.append(
-            Paragraph(
-                f"<font size=11 color='#555555'><b>{titulo_planta}</b></font>",
-                styles["Normal"],
-            )
-        )
-        elements.append(Spacer(1, 14))
-
-        # Construcción de tablas por bloque de planta
-        for nombre_bloque, lista_sectores in sectores_filtrados:
-            if not lista_sectores:
-                continue
-
-            elements.append(Paragraph(f"<b>{nombre_bloque}</b>", styles["Heading2"]))
-            elements.append(Spacer(1, 6))
-
-            # Columnas: LÍNEA / SECTOR + Turnos
-            encabezados = ["LÍNEA / SECTOR"] + [str(t) for t in turnos]
-            tabla_datos = [encabezados]
-
-            for s in lista_sectores:
-                nombre_sec = s.get("nombre_sector") if isinstance(s, dict) else (s[0] if isinstance(s, (list, tuple)) else str(s))
-                nombre_sec_clean = str(nombre_sec).strip()
-
-                fila = [nombre_sec_clean]
-                for t in turnos:
-                    cant = map_dotacion.get((nombre_sec_clean.upper(), str(t).strip()), 0)
-                    fila.append(str(cant) if cant is not None else "0")
-
-                tabla_datos.append(fila)
-
-            # Anchos de columna proporcionales
-            cant_turnos = len(turnos)
-            ancho_sector = 200
-            ancho_turno = (535 - ancho_sector) / cant_turnos if cant_turnos > 0 else 100
-            col_widths = [ancho_sector] + [ancho_turno] * cant_turnos
-
-            tabla_pdf = Table(tabla_datos, colWidths=col_widths)
-            tabla_pdf.setStyle(
-                TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#003366")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("FONTSIZE", (0, 0), (-1, 0), 9),
-                    ("ALIGN", (0, 0), (0, -1), "LEFT"),
-                    ("ALIGN", (1, 0), (-1, -1), "CENTER"),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D3D3D3")),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ])
-            )
-
-            elements.append(tabla_pdf)
-            elements.append(Spacer(1, 16))
-
-        doc.build(elements)
-        output.seek(0)
-
-        nombre_archivo = f"Dotacion_Programada_{planta_norm}_semana_{semana}.pdf"
-        headers = {"Content-Disposition": f'inline; filename="{nombre_archivo}"'}
-        return StreamingResponse(output, headers=headers, media_type="application/pdf")
-
-    except Exception as e:
-        print(f"Error al generar PDF de dotación programada: {e}")
-        return {"error": str(e)}
 
 
 # ==========================================
@@ -890,7 +791,7 @@ def api_exportar_pdf_dtprogramada(planta: Optional[str] = "ambas", semana: Optio
 # ==========================================
 
 @app.get("/api/hchoco/datos")
-def api_obtener_hchoco(semana: Optional[str] = None):
+def api_obtener_hchoco(semana: Optional[str] = None, anio: Optional[int] = None):
     modelo = ModeloHChocoWeb()
     try:
         if not semana or semana.lower() == "none" or semana.strip() == "":
@@ -903,8 +804,8 @@ def api_obtener_hchoco(semana: Optional[str] = None):
 
         sectores = modelo.obtener_sectores_chocolates()
         dotacion_teorica = modelo.obtener_dotacion_teorica(semana)
-        datos_guardados = modelo.obtener_datos_semana(semana)
-        operarios_disponibles = modelo.obtener_operarios_disponibles(semana)
+        datos_guardados = modelo.obtener_datos_semana(semana, anio=anio)
+        operarios_disponibles = modelo.obtener_operarios_disponibles(semana, anio=anio)
         todos_operarios = modelo.obtener_operarios()
 
         cache_turnos = {}
@@ -939,6 +840,7 @@ def api_obtener_hchoco(semana: Optional[str] = None):
 
         return {
             "semana": semana,
+            "anio": anio,
             "sectores": sectores_info,
             "dotacion_teorica": dotacion_teorica,
             "asignados": datos_guardados,
@@ -955,17 +857,19 @@ def api_obtener_hchoco(semana: Optional[str] = None):
 @app.post("/api/hchoco/guardar")
 def api_guardar_hchoco(payload: dict = Body(...)):
     semana = payload.get("semana")
+    anio = payload.get("anio")
     registros = payload.get("registros", [])
     modelo = ModeloHChocoWeb()
     try:
         registros_tuplas = [(r[0], r[1], r[2], r[3]) for r in registros]
-        modelo.guardar_datos_semana(semana, registros_tuplas)
+        modelo.guardar_datos_semana(semana, registros_tuplas, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         print(f"Error en /api/hchoco/guardar: {e}")
         return {"status": "error", "mensaje": str(e)}
     finally:
         modelo.cerrar_conexion()
+
 
 @app.get("/api/hchoco/finde/datos")
 def api_obtener_hchoco_finde(semana: Optional[str] = None):
@@ -976,8 +880,7 @@ def api_obtener_hchoco_finde(semana: Optional[str] = None):
         if not semana or semana.lower() == "none" or semana.strip() == "":
             semana = str(modelo_base.obtener_numero_semana_personalizado(date.today()))
 
-        modelo_base.eliminar_datos_semanas_anteriores(semana_actual=semana)
-
+        # No se ejecuta eliminar_datos_semanas_anteriores para conservar el historial multi-semana
         datos = modelo.obtener_datos_semana_finde(semana)
         operarios_disponibles = modelo.obtener_operarios_disponibles(semana)
         sectores = modelo_main.obtener_sectores_chocolates()
@@ -986,7 +889,7 @@ def api_obtener_hchoco_finde(semana: Optional[str] = None):
             "semana": semana,
             "asignados_finde": datos,
             "operarios_disponibles": operarios_disponibles,
-            "sectores": sectores
+            "sectores": sectores,
         }
     except Exception as e:
         print(f"Error en /api/hchoco/finde/datos: {e}")
@@ -994,7 +897,7 @@ def api_obtener_hchoco_finde(semana: Optional[str] = None):
     finally:
         modelo.cerrar_conexion()
         modelo_main.cerrar_conexion()
-        if hasattr(modelo_base, 'cerrar_conexion'):
+        if hasattr(modelo_base, "cerrar_conexion"):
             modelo_base.cerrar_conexion()
 
 
@@ -1017,7 +920,7 @@ def api_guardar_hchoco_finde(payload: dict = Body(...)):
 
 
 @app.get("/api/hchoco/exportar-pdf")
-def api_exportar_pdf_hchoco(semana: Optional[str] = None):
+def api_exportar_pdf_hchoco(semana: Optional[str] = None, anio: Optional[int] = None):
     if not semana:
         semana = semana_objetivo_por_defecto()
 
@@ -1045,7 +948,7 @@ def api_exportar_pdf_hchoco(semana: Optional[str] = None):
         )
         elements.append(Spacer(1, 12))
 
-        datos_guardados = modelo_main.obtener_datos_semana(semana)
+        datos_guardados = modelo_main.obtener_datos_semana(semana, anio=anio)
         sectores_operarios = {}
 
         for id_val, operario, horario, sector in datos_guardados:
@@ -1063,15 +966,12 @@ def api_exportar_pdf_hchoco(semana: Optional[str] = None):
             elements.append(Paragraph(f"<b>{sector}</b>", styles["Heading2"]))
             elements.append(Spacer(1, 6))
 
-            # Ordena os turnos cronologicamente (06:00 -> 14:00 -> 22:00)
             columnas = sorted(list(turnos.keys()))
             data = [columnas]
             max_filas = max(len(turnos[t]) for t in columnas) if columnas else 0
 
             for i in range(max_filas):
-                fila = [
-                    turnos[t][i] if i < len(turnos[t]) else "" for t in columnas
-                ]
+                fila = [turnos[t][i] if i < len(turnos[t]) else "" for t in columnas]
                 data.append(fila)
 
             ancho_col = 535 / len(columnas) if columnas else 180
@@ -1153,7 +1053,7 @@ def api_exportar_pdf_hchoco(semana: Optional[str] = None):
 # ==========================================
 
 @app.get("/api/hgolo/datos")
-def api_obtener_hgolo(semana: Optional[str] = None):
+def api_obtener_hgolo(semana: Optional[str] = None, anio: Optional[int] = None):
     modelo = ModeloHGoloWeb()
     try:
         if not semana or semana.lower() == "none" or semana.strip() == "":
@@ -1166,8 +1066,8 @@ def api_obtener_hgolo(semana: Optional[str] = None):
 
         sectores = modelo.obtener_sectores_golosinas()
         dotacion_teorica = modelo.obtener_dotacion_teorica(semana)
-        datos_guardados = modelo.obtener_datos_semana(semana)
-        operarios_disponibles = modelo.obtener_operarios_disponibles(semana)
+        datos_guardados = modelo.obtener_datos_semana(semana, anio=anio)
+        operarios_disponibles = modelo.obtener_operarios_disponibles(semana, anio=anio)
         todos_operarios = modelo.obtener_operarios()
 
         cache_turnos = {}
@@ -1202,6 +1102,7 @@ def api_obtener_hgolo(semana: Optional[str] = None):
 
         return {
             "semana": semana,
+            "anio": anio,
             "sectores": sectores_info,
             "dotacion_teorica": dotacion_teorica,
             "asignados": datos_guardados,
@@ -1218,11 +1119,12 @@ def api_obtener_hgolo(semana: Optional[str] = None):
 @app.post("/api/hgolo/guardar")
 def api_guardar_hgolo(payload: dict = Body(...)):
     semana = payload.get("semana")
+    anio = payload.get("anio")
     registros = payload.get("registros", [])
     modelo = ModeloHGoloWeb()
     try:
         registros_tuplas = [(r[0], r[1], r[2], r[3]) for r in registros]
-        modelo.guardar_datos_semana(semana, registros_tuplas)
+        modelo.guardar_datos_semana(semana, registros_tuplas, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         print(f"Error en /api/hgolo/guardar: {e}")
@@ -1239,8 +1141,7 @@ def api_hgolo_finde_datos(semana: Optional[str] = ""):
         if not semana or semana.lower() == "none" or semana.strip() == "":
             semana = str(modelo_base.obtener_numero_semana_personalizado(date.today()))
 
-        modelo_base.eliminar_datos_semanas_anteriores(semana_actual=semana)
-
+        # No se ejecuta eliminar_datos_semanas_anteriores para conservar el historial multi-semana
         operarios = modelo.obtener_operarios_disponibles(semana)
         sectores = modelo.obtener_sectores()
         asignados = modelo.obtener_datos_semana_finde(semana)
@@ -1248,11 +1149,11 @@ def api_hgolo_finde_datos(semana: Optional[str] = ""):
             "semana": semana,
             "operarios_disponibles": operarios,
             "sectores": sectores,
-            "asignados_finde": asignados
+            "asignados_finde": asignados,
         }
     finally:
         modelo.cerrar_conexion()
-        if hasattr(modelo_base, 'cerrar_conexion'):
+        if hasattr(modelo_base, "cerrar_conexion"):
             modelo_base.cerrar_conexion()
 
 
@@ -1273,7 +1174,7 @@ async def api_hgolo_finde_guardar(request: Request):
 
 
 @app.get("/api/hgolo/exportar-pdf")
-def api_exportar_pdf_hgolo(semana: Optional[str] = None):
+def api_exportar_pdf_hgolo(semana: Optional[str] = None, anio: Optional[int] = None):
     if not semana:
         semana = semana_objetivo_por_defecto()
 
@@ -1301,7 +1202,7 @@ def api_exportar_pdf_hgolo(semana: Optional[str] = None):
         )
         elements.append(Spacer(1, 12))
 
-        datos_guardados = modelo_main.obtener_datos_semana(semana)
+        datos_guardados = modelo_main.obtener_datos_semana(semana, anio=anio)
         sectores_operarios = {}
 
         for id_val, operario, horario, sector in datos_guardados:
@@ -1319,15 +1220,12 @@ def api_exportar_pdf_hgolo(semana: Optional[str] = None):
             elements.append(Paragraph(f"<b>{sector}</b>", styles["Heading2"]))
             elements.append(Spacer(1, 6))
 
-            # Ordena os turnos cronologicamente (06:00 -> 14:00 -> 22:00)
             columnas = sorted(list(turnos.keys()))
             data = [columnas]
             max_filas = max(len(turnos[t]) for t in columnas) if columnas else 0
 
             for i in range(max_filas):
-                fila = [
-                    turnos[t][i] if i < len(turnos[t]) else "" for t in columnas
-                ]
+                fila = [turnos[t][i] if i < len(turnos[t]) else "" for t in columnas]
                 data.append(fila)
 
             ancho_col = 535 / len(columnas) if columnas else 180
@@ -1409,7 +1307,7 @@ def api_exportar_pdf_hgolo(semana: Optional[str] = None):
 # ==========================================
 
 @app.get("/api/mecanicos/datos")
-def api_mecanicos_datos(semana: Optional[str] = ""):
+def api_mecanicos_datos(semana: Optional[str] = "", anio: Optional[int] = None):
     modelo = ModeloMecanicosWeb()
     modelo_base = modeloprincipal()
     try:
@@ -1424,7 +1322,7 @@ def api_mecanicos_datos(semana: Optional[str] = ""):
                 semana_limpia = str(date.today().isocalendar()[1])
 
         mecanicos_disponibles = modelo.obtener_mecanicos_disponibles()
-        asignados = modelo.obtener_asignaciones_semana(semana_limpia)
+        asignados = modelo.obtener_asignaciones_semana(semana_limpia, anio=anio)
         sectores_raw = modelo.obtener_sectores_mantenimiento()
 
         cache_turnos = {}
@@ -1435,7 +1333,9 @@ def api_mecanicos_datos(semana: Optional[str] = ""):
             t_horario = str(tipo).strip().upper() if tipo else ""
 
             if t_horario not in cache_turnos:
-                cache_turnos[t_horario] = modelo.obtener_turnos_por_tipo(t_horario) if t_horario else []
+                cache_turnos[t_horario] = (
+                    modelo.obtener_turnos_por_tipo(t_horario) if t_horario else []
+                )
 
             sectores_info.append({
                 "sector": sec,
@@ -1447,6 +1347,7 @@ def api_mecanicos_datos(semana: Optional[str] = ""):
 
         return {
             "semana": semana_limpia,
+            "anio": anio,
             "disponibles": mecanicos_disponibles,
             "asignados": asignados,
             "sectores": sectores_info,
@@ -1456,15 +1357,17 @@ def api_mecanicos_datos(semana: Optional[str] = ""):
         if hasattr(modelo_base, "cerrar_conexion"):
             modelo_base.cerrar_conexion()
 
+
 @app.post("/api/mecanicos/guardar")
 async def api_mecanicos_guardar(request: Request):
     data = await request.json()
     semana = data.get("semana")
+    anio = data.get("anio")
     registros = data.get("registros", [])
 
     modelo = ModeloMecanicosWeb()
     try:
-        modelo.guardar_asignaciones_mecanicos(semana, registros)
+        modelo.guardar_asignaciones_mecanicos(semana, registros, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
@@ -1472,18 +1375,9 @@ async def api_mecanicos_guardar(request: Request):
         modelo.cerrar_conexion()
 
 
-
 # ==========================================
-# 9. MÓDULO: Usuarios y login
+# 9. MÓDULO: USUARIOS Y LOGIN
 # ==========================================
-
-class UsuarioABMRequest(BaseModel):
-    usuario: str
-    area: str
-    requiere_contrasena: bool = True
-    contrasena: Optional[str] = None
-    permisos: Optional[List[str]] = None
-
 
 @app.get("/api/usuario-config/{usuario}")
 def api_usuario_config(usuario: str):
@@ -1555,10 +1449,13 @@ def api_eliminar_usuario(user_id: int):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    
-# --- ANALISTAS DE CALIDAD ---
+
+# ==========================================
+# 10. MÓDULO: ANALISTAS DE CALIDAD
+# ==========================================
+
 @app.get("/api/analistascalidad/datos")
-def api_analistascalidad_datos(semana: Optional[str] = None):
+def api_analistascalidad_datos(semana: Optional[str] = None, anio: Optional[int] = None):
     modelo = ModeloAnalistasCalidadWeb()
     modelo_base = modeloprincipal()
     try:
@@ -1568,8 +1465,9 @@ def api_analistascalidad_datos(semana: Optional[str] = None):
         sectores = modelo.obtener_sectores_area()
         return {
             "semana": semana,
+            "anio": anio,
             "sectores": _armar_sectores_info_area(modelo, sectores),
-            "asignados": modelo.obtener_asignaciones_semana(semana),
+            "asignados": modelo.obtener_asignaciones_semana(semana, anio=anio),
             "operarios_disponibles": modelo.obtener_analistas_disponibles(),
         }
     finally:
@@ -1581,19 +1479,24 @@ def api_analistascalidad_datos(semana: Optional[str] = None):
 @app.post("/api/analistascalidad/guardar")
 def api_analistascalidad_guardar(payload: dict = Body(...)):
     semana = payload.get("semana")
+    anio = payload.get("anio")
     registros = payload.get("registros", [])
     modelo = ModeloAnalistasCalidadWeb()
     try:
-        modelo.guardar_asignaciones_analistas(semana, registros)
+        modelo.guardar_asignaciones_analistas(semana, registros, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         return {"status": "error", "mensaje": str(e)}
     finally:
         modelo.cerrar_conexion()
 
-# --- DEPOSITO MATERIA PRIMA ---
+
+# ==========================================
+# 11. MÓDULO: DEPÓSITO MATERIA PRIMA
+# ==========================================
+
 @app.get("/api/depositomp/datos")
-def api_depositomp_datos(semana: Optional[str] = None):
+def api_depositomp_datos(semana: Optional[str] = None, anio: Optional[int] = None):
     modelo = ModeloDepositoMPWeb()
     modelo_base = modeloprincipal()
     try:
@@ -1603,8 +1506,9 @@ def api_depositomp_datos(semana: Optional[str] = None):
         sectores = modelo.obtener_sectores_area()
         return {
             "semana": semana,
+            "anio": anio,
             "sectores": _armar_sectores_info_area(modelo, sectores),
-            "asignados": modelo.obtener_asignaciones_semana(semana),
+            "asignados": modelo.obtener_asignaciones_semana(semana, anio=anio),
             "operarios_disponibles": modelo.obtener_operarios_disponibles(semana),
         }
     finally:
@@ -1623,10 +1527,11 @@ def api_depositomp_datos(semana: Optional[str] = None):
 @app.post("/api/depositomp/guardar")
 def api_depositomp_guardar(payload: dict = Body(...)):
     semana = payload.get("semana")
+    anio = payload.get("anio")
     registros = payload.get("registros", [])
     modelo = ModeloDepositoMPWeb()
     try:
-        modelo.guardar_asignaciones_depositomp(semana, registros)
+        modelo.guardar_asignaciones_depositomp(semana, registros, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         detalle = str(e).strip() or repr(e)
@@ -1639,9 +1544,12 @@ def api_depositomp_guardar(payload: dict = Body(...)):
                 pass
 
 
-# --- DEPÓSITO PT ---
+# ==========================================
+# 12. MÓDULO: DEPÓSITO PRODUCTO TERMINADO
+# ==========================================
+
 @app.get("/api/depositopt/datos")
-def api_depositopt_datos(semana: Optional[str] = None):
+def api_depositopt_datos(semana: Optional[str] = None, anio: Optional[int] = None):
     modelo = ModeloDepositoPTWeb()
     modelo_base = modeloprincipal()
     try:
@@ -1651,8 +1559,9 @@ def api_depositopt_datos(semana: Optional[str] = None):
         sectores = modelo.obtener_sectores_area()
         return {
             "semana": semana,
+            "anio": anio,
             "sectores": _armar_sectores_info_area(modelo, sectores),
-            "asignados": modelo.obtener_asignaciones_semana(semana),
+            "asignados": modelo.obtener_asignaciones_semana(semana, anio=anio),
             "operarios_disponibles": modelo.obtener_operarios_disponibles(),
         }
     finally:
@@ -1664,10 +1573,11 @@ def api_depositopt_datos(semana: Optional[str] = None):
 @app.post("/api/depositopt/guardar")
 def api_depositopt_guardar(payload: dict = Body(...)):
     semana = payload.get("semana")
+    anio = payload.get("anio")
     registros = payload.get("registros", [])
     modelo = ModeloDepositoPTWeb()
     try:
-        modelo.guardar_asignaciones_depositopt(semana, registros)
+        modelo.guardar_asignaciones_depositopt(semana, registros, anio=anio)
         return {"status": "ok"}
     except Exception as e:
         return {"status": "error", "mensaje": str(e)}

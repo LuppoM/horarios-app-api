@@ -14,8 +14,17 @@
     <div class="top-bar">
         <button class="btn-accion" onclick="guardarDatos()">Guardar</button>
         <button class="btn-accion" style="background-color: #ffc7ce; color: #9c0006;" onclick="location.href='/'">Cerrar</button>
-        <span style="font-weight: bold; color: #004080; margin-left: 20px;">Semana actual:</span>
-        <span id="labelSemana" style="font-weight: bold; color: #333; font-size: 11pt; margin-left: 5px;">-</span>
+
+        <div style="display: inline-flex; align-items: center; gap: 6px; margin-left: 20px;">
+            <span style="font-weight: bold; color: #004080;">Semana:</span>
+            <button type="button" class="btn-accion" style="padding: 2px 8px;" title="Semana anterior" onclick="cambiarSemana(-1)">◀</button>
+            <input type="number" id="inputSemana" min="1" max="53"
+                   style="width: 58px; text-align: center; font-weight: bold; font-size: 11pt; padding: 2px 4px; border: 1px solid #004080; border-radius: 4px;"
+                   onchange="irASemanaInput()" onkeydown="if(event.key==='Enter') irASemanaInput()">
+            <button type="button" class="btn-accion" style="padding: 2px 8px;" title="Semana siguiente" onclick="cambiarSemana(1)">▶</button>
+            <button type="button" class="btn-accion" style="padding: 2px 8px; font-size: 9pt;" title="Volver a la semana actual" onclick="volverSemanaActual()">Actual</button>
+            <span id="labelSemana" style="display: none;">-</span>
+        </div>
     </div>
 
     <div id="gridContenedor" class="grid-sectores"></div>
@@ -23,24 +32,69 @@
     <script>
         let datosGlobales = {};
         let semanaActualGlobal = "";
+        let semanaDelSistema = "";
 
         function esSectorFinde(nombreSector) {
             return nombreSector.toUpperCase().includes("FIN DE SEMANA");
         }
 
-        async function init() {
-            await cargarDatos();
+        function actualizarUISemana(semana) {
+            semanaActualGlobal = String(semana || "").trim();
+            const labelSemana = document.getElementById('labelSemana');
+            if (labelSemana) labelSemana.textContent = semanaActualGlobal || "-";
+            const inputSemana = document.getElementById('inputSemana');
+            if (inputSemana && semanaActualGlobal) {
+                inputSemana.value = semanaActualGlobal;
+            }
+            if (semanaActualGlobal) {
+                const nuevaUrl = `${window.location.pathname}?semana=${encodeURIComponent(semanaActualGlobal)}`;
+                window.history.replaceState({}, '', nuevaUrl);
+            }
         }
 
-        async function cargarDatos() {
+        function cambiarSemana(delta) {
+            const actual = parseInt(semanaActualGlobal || document.getElementById('inputSemana').value, 10);
+            if (isNaN(actual)) return;
+            let nueva = actual + delta;
+            if (nueva < 1) nueva = 1;
+            if (nueva > 53) nueva = 53;
+            cargarDatos(nueva);
+        }
+
+        function irASemanaInput() {
+            const input = document.getElementById('inputSemana');
+            let val = parseInt(input.value, 10);
+            if (isNaN(val) || val < 1) val = 1;
+            if (val > 53) val = 53;
+            input.value = val;
+            if (String(val) !== String(semanaActualGlobal)) {
+                cargarDatos(val);
+            }
+        }
+
+        function volverSemanaActual() {
+            cargarDatos(semanaDelSistema || null);
+        }
+
+        async function init() {
+            const params = new URLSearchParams(window.location.search);
+            const semUrl = params.get('semana');
+            await cargarDatos(semUrl || null);
+        }
+
+        async function cargarDatos(semanaSolicitada = null) {
             try {
-                const res = await fetch(`/api/depositopt/datos`);
+                const url = semanaSolicitada
+                    ? `/api/depositopt/datos?semana=${encodeURIComponent(semanaSolicitada)}`
+                    : `/api/depositopt/datos`;
+                const res = await fetch(url);
                 datosGlobales = await res.json();
 
-                semanaActualGlobal = datosGlobales.semana;
-                const labelSemana = document.getElementById('labelSemana');
-                if (labelSemana) labelSemana.textContent = semanaActualGlobal;
+                if (!semanaDelSistema && !semanaSolicitada && datosGlobales.semana) {
+                    semanaDelSistema = String(datosGlobales.semana).trim();
+                }
 
+                actualizarUISemana(datosGlobales.semana || semanaSolicitada || semanaActualGlobal);
                 renderizarUI();
             } catch (error) {
                 console.error("Error al cargar los datos:", error);
@@ -251,7 +305,7 @@
                 const r = await res.json();
                 if (r.status === 'ok') {
                     alert("Datos guardados correctamente.");
-                    cargarDatos();
+                    cargarDatos(semanaActualGlobal);
                 } else {
                     alert("Error al guardar: " + (r.mensaje || ""));
                 }

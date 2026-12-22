@@ -74,11 +74,14 @@ class modeloprincipal:
             if cursor:
                 cursor.close()
 
-    def eliminar_datos_semanas_anteriores(self, semana_actual=None):
+    def eliminar_datos_semanas_anteriores(self, semana_actual=None, anio_actual=None):
         """Limpieza remota sobre Neon / PostgreSQL.
-        Blanquea asignaciones en modymoi, mecanicos, analistascalidad, depositomp y depositopt,
-        y borra registros de semanas estrictamente ANTERIORES (< semana_actual) en las tablas de finde y dotación.
+        Elimina registros de semanas estrictamente ANTERIORES en las 5 tablas *_semanal,
+        en las tablas de finde y en dotacion_teorica_horarios.
+        NO modifica las tablas maestras (modymoi, mecanicos, analistascalidad, depositomp, depositopt).
         """
+        from datetime import date
+
         cursor = None
         try:
             if hasattr(self.conexion_db, 'rollback'):
@@ -90,91 +93,73 @@ class modeloprincipal:
                 semana_actual = self.obtener_numero_semana_personalizado()
 
             semana_num = int(semana_actual)
+            anio_num = int(anio_actual) if anio_actual is not None else date.today().year
 
-            # 1. Blanquear puestos en la tabla modymoi para semanas anteriores (<)
-            cursor.execute(
-                """
-                UPDATE modymoi
-                SET "Horario" = '', 
-                    "Sector" = '', 
-                    "Planta" = ''
-                WHERE semana IS NOT NULL 
-                  AND TRIM(CAST(semana AS TEXT)) != ''
-                  AND (
-                    CASE 
-                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                      ELSE 0 
-                    END
-                  ) < %s
-                """,
-                (semana_num,),
-            )
-
-            # 2. Blanquear asignaciones de mecanicos, analistascalidad, depositomp y depositopt para semanas anteriores (<)
-            for tabla_semanal in ("mecanicos", "analistascalidad", "depositomp", "depositopt"):
+            # 1. Eliminar registros anteriores en las 5 tablas *_semanal (respetando año y semana)
+            for tabla_semanal in (
+                "modymoi_semanal",
+                "mecanicos_semanal",
+                "analistascalidad_semanal",
+                "depositomp_semanal",
+                "depositopt_semanal",
+            ):
                 cursor.execute(
                     f"""
-                    UPDATE {tabla_semanal}
-                    SET horario = '', 
-                        sector = '',
-                        planta = ''
-                    WHERE semana IS NOT NULL 
-                      AND TRIM(CAST(semana AS TEXT)) != ''
-                      AND (
-                        CASE 
-                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                          ELSE 0 
-                        END
-                      ) < %s
+                    DELETE FROM {tabla_semanal}
+                    WHERE anio < %s
+                       OR (anio = %s AND semana < %s)
                     """,
-                    (semana_num,),
+                    (anio_num, anio_num, semana_num),
                 )
 
-            # 3. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
+            # 2. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM modymoi_finde
-                WHERE semana IS NOT NULL 
+                WHERE semana IS NOT NULL
                   AND (
-                    CASE 
-                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                      ELSE 0 
+                    CASE
+                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$'
+                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER)
+                      ELSE 0
                     END
                   ) < %s
                 """,
                 (semana_num,),
             )
 
-            # 4. Eliminar asignaciones registradas del fin de semana en las 4 áreas MOI para semanas anteriores (<)
-            for tabla_finde in ("depositomp_finde", "depositopt_finde", "analistascalidad_finde", "mecanicos_finde"):
+            # 3. Eliminar asignaciones registradas del fin de semana en las 4 áreas MOI para semanas anteriores (<)
+            for tabla_finde in (
+                "depositomp_finde",
+                "depositopt_finde",
+                "analistascalidad_finde",
+                "mecanicos_finde",
+            ):
                 cursor.execute(
                     f"""
                     DELETE FROM {tabla_finde}
-                    WHERE semana IS NOT NULL 
+                    WHERE semana IS NOT NULL
                       AND (
-                        CASE 
-                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$' 
-                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER) 
-                          ELSE 0 
+                        CASE
+                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$'
+                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER)
+                          ELSE 0
                         END
                       ) < %s
                     """,
                     (semana_num,),
                 )
 
-            # 5. Eliminar límites de dotación programada/teórica de semanas anteriores (<)
+            # 4. Eliminar límites de dotación programada/teórica de semanas anteriores (<)
             cursor.execute(
                 """
                 DELETE FROM dotacion_teorica_horarios
-                WHERE semana_inicio IS NOT NULL 
+                WHERE semana_inicio IS NOT NULL
                   AND (
-                    CASE 
-                      WHEN TRIM(CAST(semana_inicio AS TEXT)) ~ '^[0-9]+$' 
-                      THEN CAST(TRIM(CAST(semana_inicio AS TEXT)) AS INTEGER) 
-                      ELSE 0 
+                    CASE
+                      WHEN TRIM(CAST(semana_inicio AS TEXT)) ~ '^[0-9]+$'
+                      THEN CAST(TRIM(CAST(semana_inicio AS TEXT)) AS INTEGER)
+                      ELSE 0
                     END
                   ) < %s
                 """,
@@ -182,7 +167,7 @@ class modeloprincipal:
             )
 
             self.conexion_db.commit()
-            print(f"Limpieza ejecutada exitosamente para semanas anteriores a la semana {semana_num}.")
+            print(f"Limpieza ejecutada exitosamente para semanas anteriores a {semana_num}/{anio_num}.")
 
         except Exception as e:
             if hasattr(self.conexion_db, 'rollback'):

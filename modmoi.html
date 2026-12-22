@@ -41,6 +41,16 @@
             <option value="depositoptFinde">Deposito PT Fin de Semana</option>
         </select>
 
+        <span class="filtro-label">Semana:</span>
+        <div style="display: inline-flex; align-items: center; gap: 4px;">
+            <button type="button" class="filtro-control" style="padding: 2px 7px; cursor: pointer;" title="Semana anterior" onclick="cambiarSemanaFiltro(-1)">◀</button>
+            <input type="number" id="inputSemana" class="filtro-control" min="1" max="53" placeholder="Act."
+                   style="width: 56px; text-align: center; font-weight: bold;"
+                   onchange="irASemanaFiltro()" onkeydown="if(event.key==='Enter') irASemanaFiltro()">
+            <button type="button" class="filtro-control" style="padding: 2px 7px; cursor: pointer;" title="Semana siguiente" onclick="cambiarSemanaFiltro(1)">▶</button>
+            <button type="button" class="filtro-control" style="padding: 2px 7px; cursor: pointer; font-size: 9pt;" title="Volver a la semana actual" onclick="volverSemanaActualFiltro()">Actual</button>
+        </div>
+
         <span class="filtro-label">Columna:</span>
         <select id="comboColumnas" class="filtro-control" style="width: 200px;"></select>
 
@@ -165,6 +175,49 @@
         'depositoptfinde'
     ];
 
+    function obtenerSemanaFiltro() {
+        const input = document.getElementById('inputSemana');
+        if (!input) return '';
+        const val = String(input.value || '').trim();
+        return val ? parseInt(val, 10) : '';
+    }
+
+    function cambiarSemanaFiltro(delta) {
+        const input = document.getElementById('inputSemana');
+        if (!input) return;
+        let actual = parseInt(input.value, 10);
+        if (isNaN(actual)) {
+            actual = 1;
+        } else {
+            actual += delta;
+        }
+        if (actual < 1) actual = 1;
+        if (actual > 53) actual = 53;
+        input.value = actual;
+        cargarDatos();
+    }
+
+    function irASemanaFiltro() {
+        const input = document.getElementById('inputSemana');
+        if (!input) return;
+        const raw = String(input.value || '').trim();
+        if (!raw) {
+            cargarDatos();
+            return;
+        }
+        let val = parseInt(raw, 10);
+        if (isNaN(val) || val < 1) val = 1;
+        if (val > 53) val = 53;
+        input.value = val;
+        cargarDatos();
+    }
+
+    function volverSemanaActualFiltro() {
+        const input = document.getElementById('inputSemana');
+        if (input) input.value = '';
+        cargarDatos();
+    }
+
     function esRrhh(area, usuario) {
         const a = String(area || '').trim().toUpperCase();
         const u = String(usuario || '').trim().toUpperCase();
@@ -278,8 +331,12 @@
         const comboCol = document.getElementById('comboColumnas');
         const columna = comboCol.value || '';
         const filtro = document.getElementById('inputFiltro').value.trim();
+        const semana = obtenerSemanaFiltro();
 
-        const url = `/api/modmoi/datos?vista=${encodeURIComponent(vista)}&columna=${encodeURIComponent(columna)}&filtro=${encodeURIComponent(filtro)}&area=${encodeURIComponent(areaUsuarioActual)}`;
+        let url = `/api/modmoi/datos?vista=${encodeURIComponent(vista)}&columna=${encodeURIComponent(columna)}&filtro=${encodeURIComponent(filtro)}&area=${encodeURIComponent(areaUsuarioActual)}`;
+        if (semana !== '') {
+            url += `&semana=${encodeURIComponent(semana)}`;
+        }
 
         try {
             const response = await fetch(url);
@@ -382,7 +439,12 @@
 
     function exportarExcel() {
         const vista = document.getElementById('comboVista').value;
-        window.location.href = `/api/modmoi/exportar-excel?vista=${encodeURIComponent(vista)}&area=${encodeURIComponent(areaUsuarioActual)}`;
+        const semana = obtenerSemanaFiltro();
+        let url = `/api/modmoi/exportar-excel?vista=${encodeURIComponent(vista)}&area=${encodeURIComponent(areaUsuarioActual)}`;
+        if (semana !== '') {
+            url += `&semana=${encodeURIComponent(semana)}`;
+        }
+        window.location.href = url;
     }
 
     function configurarModalSegunVista(vista, tipoMoDefault = "MOD") {

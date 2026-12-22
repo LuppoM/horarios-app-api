@@ -1,4 +1,5 @@
 import conexion
+from datetime import date
 
 
 class ModeloAnalistasCalidadWeb:
@@ -7,6 +8,11 @@ class ModeloAnalistasCalidadWeb:
         self.conexion_db = conexion.obtener_conexion()
         self._cache_turnos = None
         self._cache_plantas_sector = None
+
+    def _normalizar_semana_anio(self, semana, anio=None):
+        anio_val = int(anio) if anio is not None else date.today().year
+        sem_val = int(semana) if str(semana).strip().isdigit() else semana
+        return sem_val, anio_val
 
     def _obtener_mapa_plantas_sector(self):
         """Devuelve un dict {nombre_sector_upper: planta_real} desde la tabla sectores."""
@@ -129,18 +135,26 @@ class ModeloAnalistasCalidadWeb:
             except Exception:
                 pass
 
-    def obtener_asignaciones_semana(self, semana):
+    def obtener_asignaciones_semana(self, semana, anio=None):
         cursor = self.conexion_db.cursor()
         try:
-            sem_val = int(semana) if str(semana).isdigit() else semana
+            if hasattr(self.conexion_db, "rollback"):
+                self.conexion_db.rollback()
 
-            # 1. Traer semana desde analistascalidad
+            sem_val, anio_val = self._normalizar_semana_anio(semana, anio)
+
+            # 1. Traer semana desde analistascalidad_semanal
             cursor.execute("""
-                SELECT id, operario, horario, COALESCE(NULLIF(TRIM(sector), ''), planta) AS sector_asig, planta
-                FROM analistascalidad
-                WHERE semana = %s AND horario IS NOT NULL AND TRIM(horario) != ''
-                ORDER BY horario ASC, operario ASC;
-            """, (sem_val,))
+                SELECT s.operario_id, a.operario, s.horario,
+                       COALESCE(NULLIF(TRIM(s.sector), ''), s.planta) AS sector_asig,
+                       s.planta
+                FROM analistascalidad_semanal s
+                INNER JOIN analistascalidad a ON s.operario_id = a.id
+                WHERE s.semana = %s AND s.anio = %s
+                  AND s.horario IS NOT NULL
+                  AND TRIM(s.horario) != ''
+                ORDER BY s.horario ASC, a.operario ASC;
+            """, (sem_val, anio_val))
             filas_semana = cursor.fetchall()
 
             resultado = []
@@ -148,7 +162,7 @@ class ModeloAnalistasCalidadWeb:
                 if isinstance(f, dict):
                     sec_val = f["sector_asig"]
                     pla_val = self._resolver_planta_sector(sec_val, f.get("planta"))
-                    resultado.append([f["id"], f["operario"], f["horario"], sec_val, pla_val])
+                    resultado.append([f["operario_id"], f["operario"], f["horario"], sec_val, pla_val])
                 else:
                     sec_val = f[3]
                     pla_guardada = f[4] if len(f) > 4 else None
@@ -181,20 +195,23 @@ class ModeloAnalistasCalidadWeb:
             except Exception:
                 pass
 
-    def guardar_asignaciones_analistas(self, semana, registros):
+    def guardar_asignaciones_analistas(self, semana, registros, anio=None):
         """registros: [[id_operario, operario, turno, sector], ...]"""
         cursor = self.conexion_db.cursor()
-        sem_val = int(semana) if str(semana).isdigit() else semana
+        sem_val, anio_val = self._normalizar_semana_anio(semana, anio)
 
         try:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
 
             cursor.execute(
-                "UPDATE analistascalidad SET horario = NULL, sector = NULL, planta = NULL WHERE semana = %s;",
+                "DELETE FROM analistascalidad_semanal WHERE semana = %s AND anio = %s;",
+                (sem_val, anio_val)
+            )
+            cursor.execute(
+                "DELETE FROM analistascalidad_finde WHERE semana = %s;",
                 (sem_val,)
             )
-            cursor.execute("DELETE FROM analistascalidad_finde WHERE semana = %s;", (sem_val,))
 
             for item in (registros or []):
                 if not item or len(item) < 4:
@@ -216,10 +233,15 @@ class ModeloAnalistasCalidadWeb:
                     """, (sem_val, sector_limpio, turno_limpio, id_op_val, operario_limpio, planta_resuelta, "analistascalidad_finde"))
                 else:
                     cursor.execute("""
-                        UPDATE analistascalidad
-                        SET horario = %s, sector = %s, planta = %s, semana = %s
-                        WHERE id = %s;
-                    """, (turno_limpio, sector_limpio, planta_resuelta or sector_limpio, sem_val, id_op_val))
+                        INSERT INTO analistascalidad_semanal (operario_id, anio, semana, horario, sector, planta)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (operario_id, anio, semana)
+                        DO UPDATE SET
+                            horario = EXCLUDED.horario,
+                            sector = EXCLUDED.sector,
+                            planta = EXCLUDED.planta,
+                            fecha_actualizacion = CURRENT_TIMESTAMP;
+                    """, (id_op_val, anio_val, sem_val, turno_limpio, sector_limpio, planta_resuelta or sector_limpio))
 
             self.conexion_db.commit()
         except Exception as e:

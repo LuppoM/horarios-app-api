@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Horarios Depósito MP</title>
+    <title>Horarios Analistas de Calidad</title>
     <link rel="icon" type="image/x-icon" href="/static/icono.ico">
     <link rel="stylesheet" href="/archivos/hchocovista.css">
     <script src="/archivos/seguridad.js"></script>
@@ -14,8 +14,17 @@
     <div class="top-bar">
         <button class="btn-accion" onclick="guardarDatos()">Guardar</button>
         <button class="btn-accion" style="background-color: #ffc7ce; color: #9c0006;" onclick="location.href='/'">Cerrar</button>
-        <span style="font-weight: bold; color: #004080; margin-left: 20px;">Semana actual:</span>
-        <span id="labelSemana" style="font-weight: bold; color: #333; font-size: 11pt; margin-left: 5px;">-</span>
+
+        <div style="display: inline-flex; align-items: center; gap: 6px; margin-left: 20px;">
+            <span style="font-weight: bold; color: #004080;">Semana:</span>
+            <button type="button" class="btn-accion" style="padding: 2px 8px;" title="Semana anterior" onclick="cambiarSemana(-1)">◀</button>
+            <input type="number" id="inputSemana" min="1" max="53"
+                   style="width: 58px; text-align: center; font-weight: bold; font-size: 11pt; padding: 2px 4px; border: 1px solid #004080; border-radius: 4px;"
+                   onchange="irASemanaInput()" onkeydown="if(event.key==='Enter') irASemanaInput()">
+            <button type="button" class="btn-accion" style="padding: 2px 8px;" title="Semana siguiente" onclick="cambiarSemana(1)">▶</button>
+            <button type="button" class="btn-accion" style="padding: 2px 8px; font-size: 9pt;" title="Volver a la semana actual" onclick="volverSemanaActual()">Actual</button>
+            <span id="labelSemana" style="display: none;">-</span>
+        </div>
     </div>
 
     <div id="gridContenedor" class="grid-sectores"></div>
@@ -23,24 +32,69 @@
     <script>
         let datosGlobales = {};
         let semanaActualGlobal = "";
+        let semanaDelSistema = "";
 
         function esSectorFinde(nombreSector) {
             return nombreSector.toUpperCase().includes("FIN DE SEMANA");
         }
 
-        async function init() {
-            await cargarDatos();
+        function actualizarUISemana(semana) {
+            semanaActualGlobal = String(semana || "").trim();
+            const labelSemana = document.getElementById('labelSemana');
+            if (labelSemana) labelSemana.textContent = semanaActualGlobal || "-";
+            const inputSemana = document.getElementById('inputSemana');
+            if (inputSemana && semanaActualGlobal) {
+                inputSemana.value = semanaActualGlobal;
+            }
+            if (semanaActualGlobal) {
+                const nuevaUrl = `${window.location.pathname}?semana=${encodeURIComponent(semanaActualGlobal)}`;
+                window.history.replaceState({}, '', nuevaUrl);
+            }
         }
 
-        async function cargarDatos() {
+        function cambiarSemana(delta) {
+            const actual = parseInt(semanaActualGlobal || document.getElementById('inputSemana').value, 10);
+            if (isNaN(actual)) return;
+            let nueva = actual + delta;
+            if (nueva < 1) nueva = 1;
+            if (nueva > 53) nueva = 53;
+            cargarDatos(nueva);
+        }
+
+        function irASemanaInput() {
+            const input = document.getElementById('inputSemana');
+            let val = parseInt(input.value, 10);
+            if (isNaN(val) || val < 1) val = 1;
+            if (val > 53) val = 53;
+            input.value = val;
+            if (String(val) !== String(semanaActualGlobal)) {
+                cargarDatos(val);
+            }
+        }
+
+        function volverSemanaActual() {
+            cargarDatos(semanaDelSistema || null);
+        }
+
+        async function init() {
+            const params = new URLSearchParams(window.location.search);
+            const semUrl = params.get('semana');
+            await cargarDatos(semUrl || null);
+        }
+
+        async function cargarDatos(semanaSolicitada = null) {
             try {
-                const res = await fetch(`/api/depositomp/datos`);
+                const url = semanaSolicitada
+                    ? `/api/analistascalidad/datos?semana=${encodeURIComponent(semanaSolicitada)}`
+                    : `/api/analistascalidad/datos`;
+                const res = await fetch(url);
                 datosGlobales = await res.json();
 
-                semanaActualGlobal = datosGlobales.semana;
-                const labelSemana = document.getElementById('labelSemana');
-                if (labelSemana) labelSemana.textContent = semanaActualGlobal;
+                if (!semanaDelSistema && !semanaSolicitada && datosGlobales.semana) {
+                    semanaDelSistema = String(datosGlobales.semana).trim();
+                }
 
+                actualizarUISemana(datosGlobales.semana || semanaSolicitada || semanaActualGlobal);
                 renderizarUI();
             } catch (error) {
                 console.error("Error al cargar los datos:", error);
@@ -53,7 +107,7 @@
             grid.innerHTML = "";
 
             if (!datosGlobales.sectores || datosGlobales.sectores.length === 0) {
-                grid.innerHTML = `<p style="padding:20px; color:#555;">No hay sectores configurados para el área <strong>DEPOSITOMP</strong>. Agregalos desde Parámetros → Sectores.</p>`;
+                grid.innerHTML = `<p style="padding:20px; color:#555;">No hay sectores configurados para el área <strong>CALIDAD</strong>. Agregalos desde Parámetros → Sectores.</p>`;
                 return;
             }
 
@@ -64,7 +118,6 @@
                 card.className = "sector-card";
                 card.innerHTML = `<h3>${sector}</h3>`;
 
-                // Si es fin de semana, creamos un datalist con los horarios de la BD para sugerirlos en el input editable
                 let datalistId = "";
                 if (esFinde) {
                     datalistId = `dl_horarios_${idx}`;
@@ -78,7 +131,6 @@
                     card.appendChild(datalist);
                 }
 
-                // Renderizamos TODAS las subcajas de horarios configuradas en la BD (tanto L-V como Finde)
                 secObj.turnos.forEach(turno => {
                     const turnoBox = document.createElement('div');
                     turnoBox.className = "turno-box";
@@ -91,7 +143,7 @@
                             <h4>Horario: ${turno}</h4>
                             <button class="btn-accion" style="font-size: 8pt; padding: 2px 6px;" 
                                 onclick="agregarFila('${sector.replace(/'/g, "\\'")}', '${turno.replace(/'/g, "\\'")}', '', '', '${turno.replace(/'/g, "\\'")}')">
-                                + Agregar operario
+                                + Agregar analista
                             </button>
                         </div>
                         <div class="filas-container" id="filas_${sector}_${turno}"></div>
@@ -116,8 +168,6 @@
         function agregarFila(sector, turnoCaja, idVal = "", operarioVal = "", horarioPersonalizado = "") {
             let container = document.getElementById(`filas_${sector}_${turnoCaja}`);
 
-            // Si es fin de semana y el operario tenía un horario custom que no coincide con ninguna caja fija,
-            // lo ubicamos en la primera caja del sector manteniendo su horario custom en el input
             if (!container && esSectorFinde(sector)) {
                 const cards = Array.from(document.querySelectorAll('.sector-card'));
                 const cardSector = cards.find(c => c.querySelector('h3').textContent.trim() === sector.trim());
@@ -157,7 +207,6 @@
             filaDiv.appendChild(inputId);
             filaDiv.appendChild(selectOp);
 
-            // En fin de semana agregamos el campo horario precargado con el turno de la caja, pero 100% editable
             if (esFinde) {
                 const inputHorario = document.createElement('input');
                 inputHorario.type = "text";
@@ -185,7 +234,7 @@
 
         function poblarSelect(selectOp, valorInicial = "") {
             const valorActual = (selectOp.value || valorInicial || selectOp.getAttribute('data-operario-inicial') || '').trim();
-            selectOp.innerHTML = `<option value="">-- Seleccione Operario --</option>`;
+            selectOp.innerHTML = `<option value="">-- Seleccione Analista --</option>`;
 
             const libres = datosGlobales.operarios_disponibles || [];
             let encontrado = false;
@@ -247,7 +296,7 @@
             });
 
             try {
-                const res = await fetch('/api/depositomp/guardar', {
+                const res = await fetch('/api/analistascalidad/guardar', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ semana: semanaActualGlobal, registros: registros })
@@ -256,7 +305,7 @@
                 const r = await res.json();
                 if (r.status === 'ok') {
                     alert("Datos guardados correctamente.");
-                    cargarDatos();
+                    cargarDatos(semanaActualGlobal);
                 } else {
                     alert("Error al guardar: " + (r.mensaje || ""));
                 }
@@ -268,5 +317,5 @@
 
         window.onload = init;
     </script>
-</body>
+</body> 
 </html>

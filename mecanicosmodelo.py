@@ -1,4 +1,5 @@
 import conexion
+from datetime import date
 
 
 class ModeloMecanicosWeb:
@@ -6,6 +7,11 @@ class ModeloMecanicosWeb:
     def __init__(self):
         self.conexion_db = conexion.obtener_conexion()
         self._cache_turnos = None
+
+    def _normalizar_semana_anio(self, semana, anio=None):
+        anio_val = int(anio) if anio is not None else date.today().year
+        sem_val = int(semana) if str(semana).strip().isdigit() else semana
+        return sem_val, anio_val
 
     def _filas(self, cursor):
         filas = cursor.fetchall()
@@ -109,6 +115,7 @@ class ModeloMecanicosWeb:
         return self._cache_turnos.get(str(tipo_horario or "").upper().strip(), [])
 
     def obtener_mecanicos_disponibles(self, semana=None):
+        """Lista el padrón completo de mecánicos desde la tabla maestra mecanicos."""
         cursor = self.conexion_db.cursor()
         try:
             cursor.execute("""
@@ -126,31 +133,32 @@ class ModeloMecanicosWeb:
             except Exception:
                 pass
 
-    def obtener_asignaciones_semana(self, semana):
+    def obtener_asignaciones_semana(self, semana, anio=None):
         cursor = self.conexion_db.cursor()
         try:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
 
-            sem_val = int(semana) if str(semana).isdigit() else semana
+            sem_val, anio_val = self._normalizar_semana_anio(semana, anio)
             salida = []
 
-            # 1. Asignaciones semanales desde mecanicos
+            # 1. Asignaciones semanales desde mecanicos_semanal
             cursor.execute("""
-                SELECT id, operario, horario,
-                       COALESCE(planta, '') AS planta,
-                       COALESCE(sector, '') AS sector
-                FROM mecanicos
-                WHERE semana = %s
-                  AND horario IS NOT NULL
-                  AND TRIM(horario) != ''
-                ORDER BY id ASC, operario ASC;
-            """, (sem_val,))
+                SELECT s.operario_id, m.operario, s.horario,
+                       COALESCE(s.planta, '') AS planta,
+                       COALESCE(s.sector, '') AS sector
+                FROM mecanicos_semanal s
+                INNER JOIN mecanicos m ON s.operario_id = m.id
+                WHERE s.semana = %s AND s.anio = %s
+                  AND s.horario IS NOT NULL
+                  AND TRIM(s.horario) != ''
+                ORDER BY s.operario_id ASC, m.operario ASC;
+            """, (sem_val, anio_val))
             filas_semana = cursor.fetchall()
 
             for f in filas_semana:
                 if isinstance(f, dict):
-                    id_op = f["id"]
+                    id_op = f["operario_id"]
                     op = f["operario"]
                     hor = f["horario"]
                     pla = f.get("planta") or ""
@@ -193,9 +201,9 @@ class ModeloMecanicosWeb:
             except Exception:
                 pass
 
-    def guardar_asignaciones_mecanicos(self, semana, registros):
+    def guardar_asignaciones_mecanicos(self, semana, registros, anio=None):
         cursor = self.conexion_db.cursor()
-        sem_val = int(semana) if str(semana).isdigit() else semana
+        sem_val, anio_val = self._normalizar_semana_anio(semana, anio)
         try:
             if hasattr(self.conexion_db, "rollback"):
                 self.conexion_db.rollback()
@@ -209,8 +217,15 @@ class ModeloMecanicosWeb:
                 else:
                     mapa_nombres[int(row[0])] = str(row[1] or "").strip()
 
-            cursor.execute("UPDATE mecanicos SET horario = NULL, sector = NULL WHERE semana = %s;", (sem_val,))
-            cursor.execute("DELETE FROM mecanicos_finde WHERE semana = %s;", (sem_val,))
+            # Limpiamos únicamente esa semana/año en mecanicos_semanal y mecanicos_finde
+            cursor.execute(
+                "DELETE FROM mecanicos_semanal WHERE semana = %s AND anio = %s;",
+                (sem_val, anio_val),
+            )
+            cursor.execute(
+                "DELETE FROM mecanicos_finde WHERE semana = %s;",
+                (sem_val,),
+            )
 
             for item in (registros or []):
                 if not item or len(item) < 3:
@@ -241,10 +256,15 @@ class ModeloMecanicosWeb:
                     """, (sem_val, sector_resuelto, horario_limpio, id_op_val, nombre_operario, planta_resuelta, "mecanicos_finde"))
                 else:
                     cursor.execute("""
-                        UPDATE mecanicos
-                        SET horario = %s, planta = %s, sector = %s, semana = %s
-                        WHERE id = %s;
-                    """, (horario_limpio, planta_resuelta, sector_resuelto, sem_val, id_op_val))
+                        INSERT INTO mecanicos_semanal (operario_id, anio, semana, horario, sector, planta)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (operario_id, anio, semana)
+                        DO UPDATE SET
+                            horario = EXCLUDED.horario,
+                            sector = EXCLUDED.sector,
+                            planta = EXCLUDED.planta,
+                            fecha_actualizacion = CURRENT_TIMESTAMP;
+                    """, (id_op_val, anio_val, sem_val, horario_limpio, sector_resuelto, planta_resuelta))
 
             self.conexion_db.commit()
         except Exception:

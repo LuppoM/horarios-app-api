@@ -25,6 +25,15 @@ class ModMoiModel:
         "depósito pt": "depositopt",
     }
 
+    # Relación tabla maestra -> su tabla *_semanal
+    MAPA_BASE_A_SEMANAL = {
+        "modymoi": "modymoi_semanal",
+        "mecanicos": "mecanicos_semanal",
+        "analistascalidad": "analistascalidad_semanal",
+        "depositomp": "depositomp_semanal",
+        "depositopt": "depositopt_semanal",
+    }
+
     TABLAS_FINDE_MOI = (
         "depositomp_finde",
         "depositopt_finde",
@@ -176,7 +185,7 @@ class ModMoiModel:
         return datos
 
     def _obtener_datos_modymoi(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Consulta únicamente la tabla modymoi (Producción)."""
+        """Consulta modymoi_semanal (Producción) cruzada con modymoi para el nombre."""
         cursor = None
         columnas = list(self.COLUMNAS_CONSOLIDADO)
         try:
@@ -187,26 +196,35 @@ class ModMoiModel:
 
             query_base = """
                 SELECT 
-                    id,
-                    COALESCE(calificacion_mano_obra::text, 'MOD') AS calificacion_mano_obra,
-                    operario,
-                    COALESCE(semana::text, '') AS semana,
-                    COALESCE("Horario"::text, '') AS "Horario",
-                    COALESCE("Sector"::text, '') AS "Sector",
-                    COALESCE("Planta"::text, '') AS "Planta"
-                FROM modymoi
+                    s.id,
+                    COALESCE(m.calificacion_mano_obra::text, 'MOD') AS calificacion_mano_obra,
+                    m.operario,
+                    COALESCE(s.semana::text, '') AS semana,
+                    COALESCE(s.horario::text, '') AS "Horario",
+                    COALESCE(s.sector::text, '') AS "Sector",
+                    COALESCE(s.planta::text, '') AS "Planta"
+                FROM modymoi_semanal s
+                INNER JOIN modymoi m ON s.operario_id = m.id
                 WHERE 1=1
             """
             params = []
 
             if filtro_columna and filtro_valor:
-                col_filtro = filtro_columna
-                if col_filtro in ["Horario", "Sector", "Planta"]:
-                    col_filtro = f'"{col_filtro}"'
-                query_base += f" AND {col_filtro}::text ILIKE %s"
-                params.append("%" + str(filtro_valor) + "%")
+                col_map = {
+                    "id": "s.id",
+                    "calificacion_mano_obra": "m.calificacion_mano_obra",
+                    "operario": "m.operario",
+                    "semana": "s.semana",
+                    "horario": "s.horario",
+                    "sector": "s.sector",
+                    "planta": "s.planta",
+                }
+                col_filtro = col_map.get(str(filtro_columna).strip().lower())
+                if col_filtro:
+                    query_base += f" AND {col_filtro}::text ILIKE %s"
+                    params.append("%" + str(filtro_valor) + "%")
 
-            query_base += " ORDER BY operario ASC"
+            query_base += " ORDER BY m.operario ASC"
             cursor.execute(query_base, params if params else None)
 
             filas = cursor.fetchall()
@@ -215,7 +233,7 @@ class ModMoiModel:
         except Exception as e:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
-            print(f"Error al consultar modymoi en Supabase: {e}")
+            print(f"Error al consultar modymoi_semanal en Supabase: {e}")
             return columnas, []
         finally:
             if cursor:
@@ -224,11 +242,11 @@ class ModMoiModel:
     def obtener_datos(self, filtro_columna=None, filtro_valor=None, semana_actual=None, area=None, vista="Semana"):
         """
         Selecciona la consulta según el usuario (area) y la vista:
-        - produccion -> modymoi (Semana) o modymoi_finde (Fin de Semana)
-        - mantenimiento -> mecanicos o mecanicos_finde
-        - calidad -> analistascalidad o analistascalidad_finde
-        - depositomp -> depositomp o depositomp_finde
-        - depositopt -> depositopt o depositopt_finde
+        - produccion -> modymoi_semanal (Semana) o modymoi_finde (Fin de Semana)
+        - mantenimiento -> mecanicos_semanal o mecanicos_finde
+        - calidad -> analistascalidad_semanal o analistascalidad_finde
+        - depositomp -> depositomp_semanal o depositomp_finde
+        - depositopt -> depositopt_semanal o depositopt_finde
         - admin / rrhh -> cualquiera de las vistas anteriores
         """
         vista_norm = str(vista or "Semana").strip().lower()
@@ -251,7 +269,7 @@ class ModMoiModel:
                 semana_actual=semana_actual,
             )
 
-        # 2. Usuario Admin / RRHH: accede a cualquier vista MOI (semana o finde) o a modymoi
+        # 2. Usuario Admin / RRHH: accede a cualquier vista MOI (semana o finde) o a modymoi_semanal
         if tabla_usuario == "ALL":
             if tabla_vista:
                 return self._obtener_datos_tabla_area_moi(
@@ -283,7 +301,7 @@ class ModMoiModel:
                 semana_actual=semana_actual,
             )
 
-        # 4. Usuario Producción -> tabla modymoi
+        # 4. Usuario Producción -> tabla modymoi_semanal
         return self._obtener_datos_modymoi(
             filtro_columna=filtro_columna,
             filtro_valor=filtro_valor,
@@ -291,7 +309,7 @@ class ModMoiModel:
         )
 
     def _obtener_datos_todas_las_areas(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Unifica las 5 tablas base (modymoi + 4 áreas MOI)."""
+        """Unifica las 5 tablas *_semanal (modymoi_semanal + 4 áreas MOI *_semanal)."""
         columnas = list(self.COLUMNAS_CONSOLIDADO)
 
         cursor = None
@@ -312,59 +330,64 @@ class ModMoiModel:
                     "Planta"
                 FROM (
                     SELECT 
-                        id,
-                        COALESCE(calificacion_mano_obra::text, 'MOD') AS calificacion_mano_obra,
-                        operario,
-                        COALESCE(semana::text, '') AS semana,
-                        COALESCE("Horario"::text, '') AS "Horario",
-                        COALESCE("Sector"::text, '') AS "Sector",
-                        COALESCE("Planta"::text, '') AS "Planta",
+                        s.id,
+                        COALESCE(b.calificacion_mano_obra::text, 'MOD') AS calificacion_mano_obra,
+                        b.operario,
+                        COALESCE(s.semana::text, '') AS semana,
+                        COALESCE(s.horario::text, '') AS "Horario",
+                        COALESCE(s.sector::text, '') AS "Sector",
+                        COALESCE(s.planta::text, '') AS "Planta",
                         'modymoi' AS origen_tabla
-                    FROM modymoi
+                    FROM modymoi_semanal s
+                    INNER JOIN modymoi b ON s.operario_id = b.id
                     UNION ALL
                     SELECT 
-                        id,
+                        s.id,
                         'MOI' AS calificacion_mano_obra,
-                        operario,
-                        COALESCE(semana::text, '') AS semana,
-                        COALESCE(horario::text, '') AS "Horario",
-                        COALESCE(sector::text, '') AS "Sector",
-                        COALESCE(planta::text, '') AS "Planta",
+                        b.operario,
+                        COALESCE(s.semana::text, '') AS semana,
+                        COALESCE(s.horario::text, '') AS "Horario",
+                        COALESCE(s.sector::text, '') AS "Sector",
+                        COALESCE(s.planta::text, '') AS "Planta",
                         'mecanicos' AS origen_tabla
-                    FROM mecanicos
+                    FROM mecanicos_semanal s
+                    INNER JOIN mecanicos b ON s.operario_id = b.id
                     UNION ALL
                     SELECT 
-                        id,
+                        s.id,
                         'MOI' AS calificacion_mano_obra,
-                        operario,
-                        COALESCE(semana::text, '') AS semana,
-                        COALESCE(horario::text, '') AS "Horario",
-                        COALESCE(sector::text, '') AS "Sector",
-                        COALESCE(planta::text, '') AS "Planta",
+                        b.operario,
+                        COALESCE(s.semana::text, '') AS semana,
+                        COALESCE(s.horario::text, '') AS "Horario",
+                        COALESCE(s.sector::text, '') AS "Sector",
+                        COALESCE(s.planta::text, '') AS "Planta",
                         'analistascalidad' AS origen_tabla
-                    FROM analistascalidad
+                    FROM analistascalidad_semanal s
+                    INNER JOIN analistascalidad b ON s.operario_id = b.id
                     UNION ALL
                     SELECT 
-                        id,
+                        s.id,
                         'MOI' AS calificacion_mano_obra,
-                        operario,
-                        COALESCE(semana::text, '') AS semana,
-                        COALESCE(horario::text, '') AS "Horario",
-                        COALESCE(sector::text, '') AS "Sector",
-                        COALESCE(planta::text, '') AS "Planta",
+                        b.operario,
+                        COALESCE(s.semana::text, '') AS semana,
+                        COALESCE(s.horario::text, '') AS "Horario",
+                        COALESCE(s.sector::text, '') AS "Sector",
+                        COALESCE(s.planta::text, '') AS "Planta",
                         'depositomp' AS origen_tabla
-                    FROM depositomp
+                    FROM depositomp_semanal s
+                    INNER JOIN depositomp b ON s.operario_id = b.id
                     UNION ALL
                     SELECT 
-                        id,
+                        s.id,
                         'MOI' AS calificacion_mano_obra,
-                        operario,
-                        COALESCE(semana::text, '') AS semana,
-                        COALESCE(horario::text, '') AS "Horario",
-                        COALESCE(sector::text, '') AS "Sector",
-                        COALESCE(planta::text, '') AS "Planta",
+                        b.operario,
+                        COALESCE(s.semana::text, '') AS semana,
+                        COALESCE(s.horario::text, '') AS "Horario",
+                        COALESCE(s.sector::text, '') AS "Sector",
+                        COALESCE(s.planta::text, '') AS "Planta",
                         'depositopt' AS origen_tabla
-                    FROM depositopt
+                    FROM depositopt_semanal s
+                    INNER JOIN depositopt b ON s.operario_id = b.id
                 ) AS unificado
                 WHERE 1=1
             """
@@ -407,7 +430,7 @@ class ModMoiModel:
     def _obtener_datos_tabla_area_moi(self, nombre_tabla, filtro_columna=None, filtro_valor=None, semana_actual=None):
         """
         Consulta genérica para las tablas MOI de áreas específicas (semana y finde):
-        mecanicos, analistascalidad, depositomp, depositopt y sus *_finde.
+        mecanicos_semanal, analistascalidad_semanal, depositomp_semanal, depositopt_semanal y sus *_finde.
         """
         if nombre_tabla not in self.TABLAS_AREA_MOI:
             raise ValueError(f"Tabla MOI no permitida: {nombre_tabla}")
@@ -420,6 +443,7 @@ class ModMoiModel:
                 semana_actual=semana_actual,
             )
 
+        tabla_semanal = self.MAPA_BASE_A_SEMANAL[nombre_tabla]
         columnas = list(self.COLUMNAS_CONSOLIDADO)
 
         cursor = None
@@ -431,36 +455,37 @@ class ModMoiModel:
 
             query_base = f"""
                 SELECT 
-                    id,
+                    s.id,
                     'MOI' AS calificacion_mano_obra,
-                    operario,
-                    COALESCE(semana::text, '') AS semana,
-                    COALESCE(horario::text, '') AS "Horario",
-                    COALESCE(sector::text, '') AS "Sector",
-                    COALESCE(planta::text, '') AS "Planta"
-                FROM {nombre_tabla}
+                    b.operario,
+                    COALESCE(s.semana::text, '') AS semana,
+                    COALESCE(s.horario::text, '') AS "Horario",
+                    COALESCE(s.sector::text, '') AS "Sector",
+                    COALESCE(s.planta::text, '') AS "Planta"
+                FROM {tabla_semanal} s
+                INNER JOIN {nombre_tabla} b ON s.operario_id = b.id
                 WHERE 1=1
             """
             params = []
 
             if filtro_columna and filtro_valor:
                 col_map = {
-                    "horario": "horario",
-                    "horario_semana": "horario",
-                    "sector": "sector",
-                    "sector_semana": "sector",
-                    "planta": "planta",
-                    "planta_semana": "planta",
-                    "operario": "operario",
-                    "semana": "semana",
-                    "id": "id"
+                    "horario": "s.horario",
+                    "horario_semana": "s.horario",
+                    "sector": "s.sector",
+                    "sector_semana": "s.sector",
+                    "planta": "s.planta",
+                    "planta_semana": "s.planta",
+                    "operario": "b.operario",
+                    "semana": "s.semana",
+                    "id": "s.id"
                 }
                 col_filtro = col_map.get(filtro_columna.lower())
                 if col_filtro:
                     query_base += f" AND {col_filtro}::text ILIKE %s"
                     params.append("%" + str(filtro_valor) + "%")
 
-            query_base += " ORDER BY operario ASC"
+            query_base += " ORDER BY b.operario ASC"
             cursor.execute(query_base, params if params else None)
 
             filas = cursor.fetchall()
@@ -468,7 +493,7 @@ class ModMoiModel:
         except Exception as e:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
-            print(f"Error al consultar {nombre_tabla} en Supabase: {e}")
+            print(f"Error al consultar {tabla_semanal} en Supabase: {e}")
             return columnas, []
         finally:
             if cursor:
@@ -775,15 +800,17 @@ class ModMoiModel:
 
             if tabla_usuario == "ALL":
                 if tabla_vista:
-                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_vista};")
+                    tabla_contar = tabla_vista if tabla_vista in self.TABLAS_FINDE_MOI else self.MAPA_BASE_A_SEMANAL[tabla_vista]
+                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
                     res = cursor.fetchone()
                     return (0, int(res[0] or 0) if res else 0)
 
                 cursor.execute("""
                     SELECT 
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
-                    FROM modymoi;
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                    FROM modymoi_semanal s
+                    INNER JOIN modymoi m ON s.operario_id = m.id;
                 """)
                 res_prod = cursor.fetchone()
                 mod_total = int(res_prod[0] or 0) if res_prod else 0
@@ -792,7 +819,10 @@ class ModMoiModel:
 
             if tabla_usuario != "modymoi":
                 tabla_finde_area = self.MAPA_BASE_A_FINDE.get(tabla_usuario)
-                tabla_contar = tabla_finde_area if (tabla_vista and tabla_vista == tabla_finde_area) else tabla_usuario
+                if tabla_vista and tabla_vista == tabla_finde_area:
+                    tabla_contar = tabla_finde_area
+                else:
+                    tabla_contar = self.MAPA_BASE_A_SEMANAL[tabla_usuario]
                 cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
                 res = cursor.fetchone()
                 total = int(res[0]) if res and res[0] else 0
@@ -800,9 +830,10 @@ class ModMoiModel:
 
             cursor.execute("""
                 SELECT 
-                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
-                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
-                FROM modymoi;
+                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                FROM modymoi_semanal s
+                INNER JOIN modymoi m ON s.operario_id = m.id;
             """)
             res = cursor.fetchone()
             if res:
@@ -857,9 +888,10 @@ class ModMoiModel:
             if tabla == "modymoi":
                 cursor.execute(
                     """
-                    SELECT id, calificacion_mano_obra, operario, "Horario", "Sector", "Planta", semana 
-                    FROM modymoi 
-                    WHERE id = %s
+                    SELECT s.id, m.calificacion_mano_obra, m.operario, s.horario, s.sector, s.planta, s.semana 
+                    FROM modymoi_semanal s
+                    INNER JOIN modymoi m ON s.operario_id = m.id
+                    WHERE s.id = %s
                     """,
                     (int(id_registro),)
                 )
@@ -873,11 +905,13 @@ class ModMoiModel:
                     (int(id_registro),)
                 )
             else:
+                tabla_semanal = self.MAPA_BASE_A_SEMANAL[tabla]
                 cursor.execute(
                     f"""
-                    SELECT id, 'MOI' AS calificacion_mano_obra, operario, horario, sector, planta, semana 
-                    FROM {tabla} 
-                    WHERE id = %s
+                    SELECT s.id, 'MOI' AS calificacion_mano_obra, b.operario, s.horario, s.sector, s.planta, s.semana 
+                    FROM {tabla_semanal} s
+                    INNER JOIN {tabla} b ON s.operario_id = b.id
+                    WHERE s.id = %s
                     """,
                     (int(id_registro),)
                 )
