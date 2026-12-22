@@ -78,7 +78,7 @@
                     <a href="/sectores">Sectores</a>
                     <a href="/tipohorarios">Tipos de horario</a>
                     <a href="/abmusuarios">Usuarios y permisos</a>
-                    <a href="/trabajadores">Mod y moi por area</a>
+                    <a href="/trabajadores">MOD-MOI POR AREA</a>
                 </div>
             </div>
 
@@ -224,11 +224,11 @@
                     .then(data => {
                         if (data.finalizado || data.estado === "FINALIZADO") {
                             badge.className = 'badge-estado badge-ok';
-                            badge.innerText = '✅ LISTO';
+                            badge.innerText = ' LISTO';
                             badge.title = `Semana ${data.semana} finalizada por ${data.modificado_por || 'Programación'}`;
                         } else {
                             badge.className = 'badge-estado badge-pendiente';
-                            badge.innerText = '⚠️ PENDIENTE';
+                            badge.innerText = ' PENDIENTE';
                             badge.title = `Semana ${data.semana} pendiente de carga`;
                         }
                     })
