@@ -122,6 +122,18 @@ class ModMoiModel:
 
         self._modelo_principal = modeloprincipal(self.conexion_db)
 
+    def _resolver_semana(self, semana_actual=None):
+        """Devuelve la semana en formato string. Si no se envía, usa la semana actual."""
+        if semana_actual is not None and str(semana_actual).strip() != "":
+            return str(semana_actual).strip()
+        try:
+            sem = self.obtener_numero_semana_personalizado()
+            if sem is not None and str(sem).strip() != "":
+                return str(sem).strip()
+        except Exception as e:
+            print(f"Error al calcular semana actual en ModMoiModel: {e}")
+        return None
+
     def _es_admin(self, area=None):
         if not area:
             return False
@@ -185,9 +197,10 @@ class ModMoiModel:
         return datos
 
     def _obtener_datos_modymoi(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Consulta modymoi_semanal (Producción) cruzada con modymoi para el nombre."""
+        """Consulta modymoi_semanal (Producción) cruzada con modymoi para el nombre, filtrando por semana."""
         cursor = None
         columnas = list(self.COLUMNAS_CONSOLIDADO)
+        semana_filtro = self._resolver_semana(semana_actual)
         try:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
@@ -208,6 +221,10 @@ class ModMoiModel:
                 WHERE 1=1
             """
             params = []
+
+            if semana_filtro:
+                query_base += " AND s.semana::text = %s"
+                params.append(semana_filtro)
 
             if filtro_columna and filtro_valor:
                 col_map = {
@@ -252,6 +269,7 @@ class ModMoiModel:
         vista_norm = str(vista or "Semana").strip().lower()
         tabla_usuario = self._resolver_tabla_por_area(area)
         tabla_vista = self._resolver_tabla_desde_vista(vista_norm)
+        semana_filtro = self._resolver_semana(semana_actual)
 
         # 1. Vista Fin de Semana (Producción): habilitada para Producción, Admin y RRHH
         if vista_norm == "fin de semana":
@@ -259,14 +277,14 @@ class ModMoiModel:
                 return self.obtener_datos_finde(
                     filtro_columna=filtro_columna,
                     filtro_valor=filtro_valor,
-                    semana_actual=semana_actual,
+                    semana_actual=semana_filtro,
                     area=area,
                 )
             return self._obtener_datos_tabla_area_moi(
                 nombre_tabla=tabla_usuario,
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
-                semana_actual=semana_actual,
+                semana_actual=semana_filtro,
             )
 
         # 2. Usuario Admin / RRHH: accede a cualquier vista MOI (semana o finde) o a modymoi_semanal
@@ -276,12 +294,12 @@ class ModMoiModel:
                     nombre_tabla=tabla_vista,
                     filtro_columna=filtro_columna,
                     filtro_valor=filtro_valor,
-                    semana_actual=semana_actual,
+                    semana_actual=semana_filtro,
                 )
             return self._obtener_datos_modymoi(
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
-                semana_actual=semana_actual,
+                semana_actual=semana_filtro,
             )
 
         # 3. Usuarios de áreas MOI (mantenimiento, calidad, depositomp, depositopt)
@@ -292,25 +310,26 @@ class ModMoiModel:
                     nombre_tabla=tabla_finde_area,
                     filtro_columna=filtro_columna,
                     filtro_valor=filtro_valor,
-                    semana_actual=semana_actual,
+                    semana_actual=semana_filtro,
                 )
             return self._obtener_datos_tabla_area_moi(
                 nombre_tabla=tabla_usuario,
                 filtro_columna=filtro_columna,
                 filtro_valor=filtro_valor,
-                semana_actual=semana_actual,
+                semana_actual=semana_filtro,
             )
 
         # 4. Usuario Producción -> tabla modymoi_semanal
         return self._obtener_datos_modymoi(
             filtro_columna=filtro_columna,
             filtro_valor=filtro_valor,
-            semana_actual=semana_actual,
+            semana_actual=semana_filtro,
         )
 
     def _obtener_datos_todas_las_areas(self, filtro_columna=None, filtro_valor=None, semana_actual=None):
-        """Unifica las 5 tablas *_semanal (modymoi_semanal + 4 áreas MOI *_semanal)."""
+        """Unifica las 5 tablas *_semanal (modymoi_semanal + 4 áreas MOI *_semanal), filtrando por semana."""
         columnas = list(self.COLUMNAS_CONSOLIDADO)
+        semana_filtro = self._resolver_semana(semana_actual)
 
         cursor = None
         try:
@@ -393,6 +412,10 @@ class ModMoiModel:
             """
             params = []
 
+            if semana_filtro:
+                query_base += " AND semana::text = %s"
+                params.append(semana_filtro)
+
             if filtro_columna and filtro_valor:
                 col_map = {
                     "id": "id",
@@ -445,6 +468,7 @@ class ModMoiModel:
 
         tabla_semanal = self.MAPA_BASE_A_SEMANAL[nombre_tabla]
         columnas = list(self.COLUMNAS_CONSOLIDADO)
+        semana_filtro = self._resolver_semana(semana_actual)
 
         cursor = None
         try:
@@ -467,6 +491,10 @@ class ModMoiModel:
                 WHERE 1=1
             """
             params = []
+
+            if semana_filtro:
+                query_base += " AND s.semana::text = %s"
+                params.append(semana_filtro)
 
             if filtro_columna and filtro_valor:
                 col_map = {
@@ -505,6 +533,7 @@ class ModMoiModel:
             raise ValueError(f"Tabla finde MOI no permitida: {nombre_tabla}")
 
         columnas = list(self.COLUMNAS_CONSOLIDADO)
+        semana_filtro = self._resolver_semana(semana_actual)
         cursor = None
         try:
             if hasattr(self.conexion_db, 'rollback'):
@@ -533,6 +562,10 @@ class ModMoiModel:
                 WHERE 1=1
             """
             params = []
+
+            if semana_filtro:
+                query_base += " AND semana::text = %s"
+                params.append(semana_filtro)
 
             if filtro_columna and filtro_valor:
                 col_map = {
@@ -609,11 +642,12 @@ class ModMoiModel:
         return self._obtener_datos_tabla_area_moi("depositopt", filtro_columna, filtro_valor, semana_actual)
 
     def obtener_datos_finde(self, filtro_columna=None, filtro_valor=None, semana_actual=None, area=None):
-        """Consulta modymoi_finde únicamente si el usuario es producción, admin o rrhh."""
+        """Consulta modymoi_finde únicamente si el usuario es producción, admin o rrhh, filtrando por semana."""
         columnas = ["id", "id_operario", "operario", "semana", "dia", "horario", "sector", "planta"]
         if area and not (self._puede_ver_consolidado_total(area) or self._es_produccion(area)):
             return columnas, []
 
+        semana_filtro = self._resolver_semana(semana_actual)
         cursor = None
         try:
             if hasattr(self.conexion_db, 'rollback'):
@@ -636,6 +670,10 @@ class ModMoiModel:
                 WHERE 1=1
             """
             params = []
+
+            if semana_filtro:
+                query_base += " AND f.semana::text = %s"
+                params.append(semana_filtro)
 
             if filtro_columna and filtro_valor:
                 query_base += f" AND f.{filtro_columna}::text ILIKE %s"
@@ -776,8 +814,9 @@ class ModMoiModel:
                 cursor.close()
 
     def contar_mano_de_obra(self, vista="Semana", semana_actual=None, area=None):
-        """Cuenta MOD y MOI dinámicamente según el área del usuario y la vista."""
+        """Cuenta MOD y MOI dinámicamente según el área del usuario, la vista y la semana."""
         cursor = None
+        semana_filtro = self._resolver_semana(semana_actual)
         try:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
@@ -788,30 +827,53 @@ class ModMoiModel:
             tabla_vista = self._resolver_tabla_desde_vista(vista_norm)
 
             if vista_norm == "fin de semana" and (tabla_usuario in {"ALL", "modymoi"}):
-                cursor.execute("""
-                    SELECT 
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
-                    FROM modymoi_finde f
-                    INNER JOIN modymoi m ON f.id_operario = m.id;
-                """)
+                if semana_filtro:
+                    cursor.execute("""
+                        SELECT 
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                        FROM modymoi_finde f
+                        INNER JOIN modymoi m ON f.id_operario = m.id
+                        WHERE f.semana::text = %s;
+                    """, (semana_filtro,))
+                else:
+                    cursor.execute("""
+                        SELECT 
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                        FROM modymoi_finde f
+                        INNER JOIN modymoi m ON f.id_operario = m.id;
+                    """)
                 res = cursor.fetchone()
                 return (int(res[0] or 0), int(res[1] or 0)) if res else (0, 0)
 
             if tabla_usuario == "ALL":
                 if tabla_vista:
                     tabla_contar = tabla_vista if tabla_vista in self.TABLAS_FINDE_MOI else self.MAPA_BASE_A_SEMANAL[tabla_vista]
-                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
+                    if semana_filtro:
+                        cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar} WHERE semana::text = %s;", (semana_filtro,))
+                    else:
+                        cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
                     res = cursor.fetchone()
                     return (0, int(res[0] or 0) if res else 0)
 
-                cursor.execute("""
-                    SELECT 
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
-                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
-                    FROM modymoi_semanal s
-                    INNER JOIN modymoi m ON s.operario_id = m.id;
-                """)
+                if semana_filtro:
+                    cursor.execute("""
+                        SELECT 
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                        FROM modymoi_semanal s
+                        INNER JOIN modymoi m ON s.operario_id = m.id
+                        WHERE s.semana::text = %s;
+                    """, (semana_filtro,))
+                else:
+                    cursor.execute("""
+                        SELECT 
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                            COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                        FROM modymoi_semanal s
+                        INNER JOIN modymoi m ON s.operario_id = m.id;
+                    """)
                 res_prod = cursor.fetchone()
                 mod_total = int(res_prod[0] or 0) if res_prod else 0
                 moi_total = int(res_prod[1] or 0) if res_prod else 0
@@ -823,18 +885,31 @@ class ModMoiModel:
                     tabla_contar = tabla_finde_area
                 else:
                     tabla_contar = self.MAPA_BASE_A_SEMANAL[tabla_usuario]
-                cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
+                if semana_filtro:
+                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar} WHERE semana::text = %s;", (semana_filtro,))
+                else:
+                    cursor.execute(f"SELECT COUNT(*) FROM {tabla_contar};")
                 res = cursor.fetchone()
                 total = int(res[0]) if res and res[0] else 0
                 return (0, total)
 
-            cursor.execute("""
-                SELECT 
-                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
-                    COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
-                FROM modymoi_semanal s
-                INNER JOIN modymoi m ON s.operario_id = m.id;
-            """)
+            if semana_filtro:
+                cursor.execute("""
+                    SELECT 
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                    FROM modymoi_semanal s
+                    INNER JOIN modymoi m ON s.operario_id = m.id
+                    WHERE s.semana::text = %s;
+                """, (semana_filtro,))
+            else:
+                cursor.execute("""
+                    SELECT 
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOD' THEN 1 END),
+                        COUNT(CASE WHEN UPPER(TRIM(COALESCE(m.calificacion_mano_obra::text, ''))) = 'MOI' THEN 1 END)
+                    FROM modymoi_semanal s
+                    INNER JOIN modymoi m ON s.operario_id = m.id;
+                """)
             res = cursor.fetchone()
             if res:
                 return (int(res[0] or 0), int(res[1] or 0))
@@ -941,6 +1016,7 @@ class ModMoiModel:
         finally:
             if cursor:
                 cursor.close()
+
 
     def cerrar_conexion(self):
         if hasattr(self, 'conexion_db') and self.conexion_db:
