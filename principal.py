@@ -34,7 +34,7 @@ from modelodepositopt import ModeloDepositoPTWeb
 from modmoimodelo import ModMoiModel
 from principalmodelo import modeloprincipal
 from usuariosmodelo import validar_usuario, verificar_requiere_clave
-
+from trabajadoresmodelo import TrabajadoresModel
 
 modelo_dtprog = ModeloDTProgramadaWeb()
 app = FastAPI(title="ARMADO DE HORARIOS")
@@ -1579,6 +1579,59 @@ def api_depositopt_guardar(payload: dict = Body(...)):
     try:
         modelo.guardar_asignaciones_depositopt(semana, registros, anio=anio)
         return {"status": "ok"}
+    except Exception as e:
+        return {"status": "error", "mensaje": str(e)}
+    finally:
+        modelo.cerrar_conexion()
+
+# ==========================================
+# 13. MÓDULO: TRABAJADORES
+# ==========================================    
+@app.get("/trabajadores", response_class=HTMLResponse)
+def vista_trabajadores(request: Request):
+    return templates.TemplateResponse(request=request, name="trabajadores.html")
+
+
+@app.get("/api/trabajadores/datos")
+def api_trabajadores_datos(area: str = "modymoi", filtro: str = ""):
+    modelo = TrabajadoresModel()
+    try:
+        datos = modelo.listar(area=area, filtro=filtro)
+        return {"status": "ok", "area": area, "datos": datos}
+    except Exception as e:
+        return {"status": "error", "mensaje": str(e), "datos": []}
+    finally:
+        modelo.cerrar_conexion()
+
+
+@app.post("/api/trabajadores/guardar")
+async def api_trabajadores_guardar(request: Request):
+    payload = await request.json()
+    modo = payload.get("modo", "insertar")
+    area = payload.get("area", "modymoi")
+    id_trabajador = payload.get("id")
+    operario = payload.get("operario", "")
+    calificacion = payload.get("calificacion_mano_obra", "MOD")
+
+    modelo = TrabajadoresModel()
+    try:
+        if modo == "modificar" and id_trabajador:
+            ok, msg = modelo.modificar(area, int(id_trabajador), operario, calificacion)
+        else:
+            ok, msg = modelo.agregar(area, operario, calificacion)
+        return {"status": "ok" if ok else "error", "mensaje": msg}
+    except Exception as e:
+        return {"status": "error", "mensaje": str(e)}
+    finally:
+        modelo.cerrar_conexion()
+
+
+@app.delete("/api/trabajadores/eliminar/{id_trabajador}")
+def api_trabajadores_eliminar(id_trabajador: int, area: str = "modymoi"):
+    modelo = TrabajadoresModel()
+    try:
+        ok, msg = modelo.eliminar(area, id_trabajador)
+        return {"status": "ok" if ok else "error", "mensaje": msg}
     except Exception as e:
         return {"status": "error", "mensaje": str(e)}
     finally:

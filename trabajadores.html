@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión de Trabajadores (MOD y MOI)</title>
+    <link rel="icon" type="image/x-icon" href="/static/icono.ico">
+    <link rel="stylesheet" href="/archivos/modmoivista.css">
+    <script src="/archivos/seguridad.js"></script>
+    <script src="/archivos/relojespera.js" defer></script>
+</head>
+<body>
+
+    <div class="titulo-pantalla">GESTIÓN DE TRABAJADORES (MOD Y MOI POR ÁREA)</div>
+
+    <div class="toolstrip">
+        <button class="btn-toolstrip" onclick="abrirModalAgregar()">Agregar</button>
+        <button class="btn-toolstrip" onclick="abrirModalModificar()">Modificar</button>
+        <button class="btn-toolstrip" onclick="eliminarSeleccionado()">Eliminar</button>
+        <button class="btn-toolstrip" onclick="location.href='/'">Cerrar</button>
+    </div>
+
+    <div class="filtro-frame">
+        <span class="filtro-label-bold">Área / Tabla:</span>
+        <select id="comboArea" class="filtro-control" style="width: 220px;" onchange="cargarTrabajadores()">
+            <option value="modymoi">Producción (modymoi - MOD/MOI)</option>
+            <option value="mecanicos">Mecánicos (mecanicos - MOI)</option>
+            <option value="analistascalidad">Calidad (analistascalidad - MOI)</option>
+            <option value="depositomp">Depósito MP (depositomp - MOI)</option>
+            <option value="depositopt">Depósito PT (depositopt - MOI)</option>
+        </select>
+
+        <span class="filtro-label">Buscar operario:</span>
+        <input type="text" id="inputFiltro" class="filtro-control" style="width: 220px;"
+               placeholder="Escribí un nombre..."
+               onkeyup="if(event.key === 'Enter') cargarTrabajadores()">
+        <button class="btn-toolstrip" style="padding: 3px 10px;" onclick="cargarTrabajadores()">Buscar</button>
+    </div>
+
+    <div class="contador-label">
+        <span id="contadorLabel">Total: 0   |   MOD: 0   |   MOI: 0</span>
+    </div>
+
+    <div class="tabla-frame">
+        <div class="tabla-contenedor">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Calificación Mano de Obra</th>
+                        <th>Operario</th>
+                    </tr>
+                </thead>
+                <tbody id="tablaCuerpo"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- MODAL ABM -->
+    <div id="modalAbm" class="modal-overlay">
+        <div class="modal-content" style="width: 380px;">
+            <h3 id="abmTitulo">Trabajador</h3>
+
+            <div style="margin-bottom: 10px;">
+                <label style="display:block; font-size: 10pt; font-weight:bold;">Área / Tabla destino:</label>
+                <input type="text" id="abmAreaTexto" readonly style="width: 95%; padding: 5px; margin-top: 2px; background: #eee;">
+            </div>
+
+            <div style="margin-bottom: 10px;">
+                <label style="display:block; font-size: 10pt; font-weight:bold;">Calificación Mano de Obra:</label>
+                <select id="abmTipoMo" style="width: 100%; padding: 5px; margin-top: 2px;">
+                    <option value="MOD">MOD</option>
+                    <option value="MOI">MOI</option>
+                </select>
+            </div>
+
+            <div style="margin-bottom: 10px;">
+                <label style="display:block; font-size: 10pt; font-weight:bold;">Operario:</label>
+                <input type="text" id="abmOperario" style="width: 95%; padding: 5px; margin-top: 2px;"
+                       onkeyup="if(event.key==='Enter') guardarAbm()">
+            </div>
+
+            <div class="modal-buttons">
+                <button class="btn-confirm" onclick="guardarAbm()">Guardar</button>
+                <button class="btn-cancel" onclick="cerrarModalAbm()">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let datosOriginales = [];
+        let filaSeleccionadaIdx = null;
+        let modoAbm = "insertar";
+        let idActual = null;
+
+        function esTablaProduccion(area) {
+            return String(area || "").trim().toLowerCase() === "modymoi";
+        }
+
+        async function cargarTrabajadores() {
+            const area = document.getElementById('comboArea').value;
+            const filtro = document.getElementById('inputFiltro').value.trim();
+
+            try {
+                const url = `/api/trabajadores/datos?area=${encodeURIComponent(area)}&filtro=${encodeURIComponent(filtro)}`;
+                const res = await fetch(url);
+                const data = await res.json();
+
+                datosOriginales = data.datos || [];
+                filaSeleccionadaIdx = null;
+
+                let cantMod = 0;
+                let cantMoi = 0;
+                datosOriginales.forEach(item => {
+                    const calif = String(item.calificacion_mano_obra || "").toUpperCase();
+                    if (calif === "MOD") cantMod++;
+                    else if (calif === "MOI") cantMoi++;
+                });
+
+                document.getElementById('contadorLabel').innerText =
+                    `Total: ${datosOriginales.length}   |   MOD: ${cantMod}   |   MOI: ${cantMoi}`;
+
+                const tbody = document.getElementById('tablaCuerpo');
+                tbody.innerHTML = datosOriginales.map((item, idx) => `
+                    <tr onclick="seleccionarFila(${idx}, this)">
+                        <td>${item.id ?? ''}</td>
+                        <td>${item.calificacion_mano_obra ?? ''}</td>
+                        <td>${item.operario ?? ''}</td>
+                    </tr>
+                `).join('');
+            } catch (error) {
+                console.error("Error al cargar trabajadores:", error);
+                alert("Error al conectar con el servidor.");
+            }
+        }
+
+        function seleccionarFila(idx, elem) {
+            document.querySelectorAll('#tablaCuerpo tr').forEach(tr => tr.classList.remove('selected'));
+            elem.classList.add('selected');
+            filaSeleccionadaIdx = idx;
+        }
+
+        function prepararModal(titulo, calif = "MOD", operario = "") {
+            const combo = document.getElementById('comboArea');
+            const area = combo.value;
+            const textoArea = combo.options[combo.selectedIndex].text;
+
+            document.getElementById('abmTitulo').innerText = titulo;
+            document.getElementById('abmAreaTexto').value = textoArea;
+
+            const selectTipo = document.getElementById('abmTipoMo');
+            if (esTablaProduccion(area)) {
+                selectTipo.disabled = false;
+                selectTipo.value = calif || "MOD";
+            } else {
+                selectTipo.value = "MOI";
+                selectTipo.disabled = true;
+            }
+
+            const inputOp = document.getElementById('abmOperario');
+            inputOp.value = operario;
+            document.getElementById('modalAbm').style.display = 'flex';
+            inputOp.focus();
+        }
+
+        function abrirModalAgregar() {
+            modoAbm = "insertar";
+            idActual = null;
+            prepararModal("Agregar Trabajador", "MOD", "");
+        }
+
+        function abrirModalModificar() {
+            if (filaSeleccionadaIdx === null) {
+                alert("Por favor seleccioná un trabajador de la tabla.");
+                return;
+            }
+            const item = datosOriginales[filaSeleccionadaIdx];
+            modoAbm = "modificar";
+            idActual = item.id;
+            prepararModal("Modificar Trabajador", item.calificacion_mano_obra, item.operario);
+        }
+
+        function cerrarModalAbm() {
+            document.getElementById('modalAbm').style.display = 'none';
+        }
+
+        async function guardarAbm() {
+            const area = document.getElementById('comboArea').value;
+            const calificacion = document.getElementById('abmTipoMo').value;
+            const operario = document.getElementById('abmOperario').value.trim();
+
+            if (!operario) {
+                alert("El nombre del operario no puede estar vacío.");
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/trabajadores/guardar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        modo: modoAbm,
+                        area: area,
+                        id: idActual,
+                        calificacion_mano_obra: calificacion,
+                        operario: operario
+                    })
+                });
+                const r = await res.json();
+                if (r.status === 'ok') {
+                    cerrarModalAbm();
+                    cargarTrabajadores();
+                } else {
+                    alert("Error al guardar: " + (r.mensaje || ""));
+                }
+            } catch (error) {
+                console.error("Error al guardar:", error);
+                alert("Ocurrió un error al intentar guardar.");
+            }
+        }
+
+        async function eliminarSeleccionado() {
+            if (filaSeleccionadaIdx === null) {
+                alert("Por favor seleccioná un trabajador de la tabla.");
+                return;
+            }
+            const area = document.getElementById('comboArea').value;
+            const item = datosOriginales[filaSeleccionadaIdx];
+
+            if (!confirm(`¿Seguro que deseas eliminar a "${item.operario}" (ID ${item.id}) de ${area}?`)) {
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/trabajadores/eliminar/${item.id}?area=${encodeURIComponent(area)}`, {
+                    method: 'DELETE'
+                });
+                const r = await res.json();
+                if (r.status === 'ok') {
+                    cargarTrabajadores();
+                } else {
+                    alert(r.mensaje || "No se pudo eliminar el trabajador.");
+                }
+            } catch (error) {
+                console.error("Error al eliminar:", error);
+                alert("Ocurrió un error al intentar eliminar.");
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', cargarTrabajadores);
+    </script>
+</body>
+</html>
