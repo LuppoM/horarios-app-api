@@ -9,7 +9,7 @@ class ModeloHChocoFindeWeb:
         self.planta = "Chocolates"
 
     def obtener_operarios_disponibles(self, semana=None):
-        """Devuelve los operarios de MOD desde la tabla modymoi."""
+        """Devuelve los operarios desde la tabla modymoi."""
         cursor = self.conexion_db.cursor()
         try:
             if hasattr(self.conexion_db, 'rollback'):
@@ -21,7 +21,6 @@ class ModeloHChocoFindeWeb:
                 FROM modymoi
                 WHERE operario IS NOT NULL
                   AND TRIM(operario) <> ''
-                  AND UPPER(TRIM(COALESCE(tipo, ''))) = 'MOD'
                 ORDER BY operario ASC
                 """
             )
