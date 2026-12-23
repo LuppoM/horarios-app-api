@@ -22,7 +22,7 @@ class ModeloHChocoFindeWeb:
             cursor.execute(
                 """
                 SELECT DISTINCT id, operario
-                FROM modymoi
+                FROM modymoi_semanal
                 WHERE operario IS NOT NULL 
                   AND TRIM(operario) != ''
                   AND (LOWER(TRIM("Planta")) IN %s OR "Planta" IS NULL OR TRIM("Planta") = '')
