@@ -9,27 +9,20 @@ class ModeloHGoloFindeWeb:
         self.planta = "Golosinas"
 
     def obtener_operarios_disponibles(self, semana=None):
-        """Devuelve todos los operarios para asignación de fin de semana (INSERT en modymoi_finde)."""
+        """Devuelve los operarios desde la tabla modymoi."""
         cursor = self.conexion_db.cursor()
         try:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
 
-            # Definimos las plantas que querés incluir (en minúsculas para coincidir con LOWER)
-            plantas_filtro = ('chocolates', 'golosinas')  # Cambia 'golosinas' si en la BD se guarda distinto (ej. 'golosinas oenp')
-
-            # Usamos IN %s pasándole la tupla de plantas
             cursor.execute(
                 """
                 SELECT DISTINCT id, operario
                 FROM modymoi
-                WHERE operario IS NOT NULL 
-                  AND TRIM(operario) != ''
-                  AND (LOWER(TRIM("Planta")) IN %s OR "Planta" IS NULL OR TRIM("Planta") = '')
-                  AND (%s IS NULL OR semana = %s)
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) <> ''
                 ORDER BY operario ASC
-                """,
-                (plantas_filtro, semana, semana)
+                """
             )
             filas = cursor.fetchall()
 
@@ -41,6 +34,12 @@ class ModeloHGoloFindeWeb:
                     resultado.append((f[0], f[1]))
 
             return resultado
+
+        except Exception as e:
+            if hasattr(self.conexion_db, 'rollback'):
+                self.conexion_db.rollback()
+            print(f"Error al obtener operarios para fin de semana en Supabase: {e}")
+            return []
 
         except Exception as e:
             if hasattr(self.conexion_db, 'rollback'):
