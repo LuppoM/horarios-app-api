@@ -9,27 +9,27 @@ class ModeloHChocoFindeWeb:
         self.planta = "Chocolates"
 
     def obtener_operarios_disponibles(self, semana=None):
-        """Devuelve todos los operarios para asignación de fin de semana (INSERT en modymoi_finde)."""
+        """Devuelve los operarios cargados en el semanal para asignación de fin de semana."""
         cursor = self.conexion_db.cursor()
         try:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
 
-            # Definimos las plantas que querés incluir (en minúsculas para coincidir con LOWER)
-            plantas_filtro = ('chocolates', 'golosinas')  # Cambia 'golosinas' si en la BD se guarda distinto (ej. 'golosinas oenp')
+            plantas_filtro = ('chocolate', 'chocolates', 'golosinas')
+            sem_val = str(semana).strip() if semana not in (None, "") else None
 
-            # Usamos IN %s pasándole la tupla de plantas
             cursor.execute(
                 """
-                SELECT DISTINCT id, operario
-                FROM modymoi_semanal
-                WHERE operario IS NOT NULL 
-                  AND TRIM(operario) != ''
-                  AND (LOWER(TRIM("Planta")) IN %s OR "Planta" IS NULL OR TRIM("Planta") = '')
-                  AND (%s IS NULL OR semana = %s)
-                ORDER BY operario ASC
+                SELECT DISTINCT m.id, m.operario
+                FROM modymoi_semanal s
+                INNER JOIN modymoi m ON s.id_operario = m.id
+                WHERE m.operario IS NOT NULL
+                  AND TRIM(m.operario) <> ''
+                  AND (LOWER(TRIM(s.planta)) IN %s OR s.planta IS NULL OR TRIM(s.planta) = '')
+                  AND (%s IS NULL OR s.semana::text = %s)
+                ORDER BY m.operario ASC
                 """,
-                (plantas_filtro, semana, semana)
+                (plantas_filtro, sem_val, sem_val)
             )
             filas = cursor.fetchall()
 
