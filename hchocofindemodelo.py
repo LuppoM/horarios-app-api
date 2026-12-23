@@ -9,27 +9,21 @@ class ModeloHChocoFindeWeb:
         self.planta = "Chocolates"
 
     def obtener_operarios_disponibles(self, semana=None):
-        """Devuelve los operarios cargados en el semanal para asignación de fin de semana."""
+        """Devuelve los operarios de MOD desde la tabla modymoi."""
         cursor = self.conexion_db.cursor()
         try:
             if hasattr(self.conexion_db, 'rollback'):
                 self.conexion_db.rollback()
 
-            plantas_filtro = ('chocolate', 'chocolates', 'golosinas')
-            sem_val = str(semana).strip() if semana not in (None, "") else None
-
             cursor.execute(
                 """
-                SELECT DISTINCT m.id, m.operario
-                FROM modymoi_semanal s
-                INNER JOIN modymoi m ON s.id_operario = m.id
-                WHERE m.operario IS NOT NULL
-                  AND TRIM(m.operario) <> ''
-                  AND (LOWER(TRIM(s.planta)) IN %s OR s.planta IS NULL OR TRIM(s.planta) = '')
-                  AND (%s IS NULL OR s.semana::text = %s)
-                ORDER BY m.operario ASC
-                """,
-                (plantas_filtro, sem_val, sem_val)
+                SELECT DISTINCT id, operario
+                FROM modymoi
+                WHERE operario IS NOT NULL
+                  AND TRIM(operario) <> ''
+                  AND UPPER(TRIM(COALESCE(tipo, ''))) = 'MOD'
+                ORDER BY operario ASC
+                """
             )
             filas = cursor.fetchall()
 
