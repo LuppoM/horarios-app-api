@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import conexion
 
 
@@ -11,18 +11,21 @@ class modeloprincipal:
             self.conexion_db = conexion.obtener_conexion()
 
     def obtener_numero_semana_personalizado(self, fecha=None):
-        """Calcula el número de semana de producción personalizado."""
+        """Calcula el número de la próxima semana de producción personalizado (lunes a domingo, sin ISO)."""
         if fecha is None:
-            fecha = date.today()
+            fecha = datetime.now(timezone(timedelta(hours=-3))).date()
         elif isinstance(fecha, datetime):
             fecha = fecha.date()
 
-        if fecha.weekday() == 6:
-            fecha_ajustada = fecha + timedelta(days=1)
-        else:
-            fecha_ajustada = fecha
+        fecha_ajustada = fecha + timedelta(days=7)
 
-        return fecha_ajustada.isocalendar()[1]
+        primero = date(fecha_ajustada.year, 1, 1)
+        primer_lunes = primero + timedelta(days=(7 - primero.weekday()) % 7)
+        if fecha_ajustada < primer_lunes:
+            primero = date(fecha_ajustada.year - 1, 1, 1)
+            primer_lunes = primero + timedelta(days=(7 - primero.weekday()) % 7)
+
+        return ((fecha_ajustada - primer_lunes).days // 7) + 1
 
     def obtener_estado_programacion(self, semana: str) -> dict:
         """
@@ -80,8 +83,6 @@ class modeloprincipal:
         en las tablas de finde y en dotacion_teorica_horarios.
         NO modifica las tablas maestras (modymoi, mecanicos, analistascalidad, depositomp, depositopt).
         """
-        from datetime import date
-
         cursor = None
         try:
             if hasattr(self.conexion_db, 'rollback'):
@@ -89,11 +90,21 @@ class modeloprincipal:
 
             cursor = self.conexion_db.cursor()
 
+            hoy = datetime.now(timezone(timedelta(hours=-3))).date()
+            primero = date(hoy.year, 1, 1)
+            primer_lunes = primero + timedelta(days=(7 - primero.weekday()) % 7)
+            if hoy < primer_lunes:
+                anio_en_curso = hoy.year - 1
+                primero = date(anio_en_curso, 1, 1)
+                primer_lunes = primero + timedelta(days=(7 - primero.weekday()) % 7)
+            else:
+                anio_en_curso = hoy.year
+
             if semana_actual is None:
-                semana_actual = self.obtener_numero_semana_personalizado()
+                semana_actual = ((hoy - primer_lunes).days // 7) + 1
 
             semana_num = int(semana_actual)
-            anio_num = int(anio_actual) if anio_actual is not None else date.today().year
+            anio_num = int(anio_actual) if anio_actual is not None else anio_en_curso
 
             # 1. Eliminar registros anteriores en las 5 tablas *_semanal (respetando año y semana)
             for tabla_semanal in (
@@ -112,18 +123,35 @@ class modeloprincipal:
                     (anio_num, anio_num, semana_num),
                 )
 
+            # Filtro seguro para tablas sin columna anio (evita borrar sem 1..4 del año nuevo estando en sem 52/53)
+            if semana_num >= 48:
+                cond_finde = "(semana_int < %s AND semana_int > 4)"
+            elif semana_num <= 4:
+                cond_finde = "(semana_int < %s OR semana_int >= 48)"
+            else:
+                cond_finde = "(semana_int < %s)"
+
+            expr_semana = """(
+                CASE
+                  WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$'
+                  THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER)
+                  ELSE 0
+                END
+            )"""
+            expr_semana_inicio = """(
+                CASE
+                  WHEN TRIM(CAST(semana_inicio AS TEXT)) ~ '^[0-9]+$'
+                  THEN CAST(TRIM(CAST(semana_inicio AS TEXT)) AS INTEGER)
+                  ELSE 0
+                END
+            )"""
+
             # 2. Eliminar asignaciones registradas del fin de semana en modymoi_finde para semanas anteriores (<)
             cursor.execute(
-                """
+                f"""
                 DELETE FROM modymoi_finde
                 WHERE semana IS NOT NULL
-                  AND (
-                    CASE
-                      WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$'
-                      THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER)
-                      ELSE 0
-                    END
-                  ) < %s
+                  AND {cond_finde.replace('semana_int', expr_semana)}
                 """,
                 (semana_num,),
             )
@@ -139,29 +167,17 @@ class modeloprincipal:
                     f"""
                     DELETE FROM {tabla_finde}
                     WHERE semana IS NOT NULL
-                      AND (
-                        CASE
-                          WHEN TRIM(CAST(semana AS TEXT)) ~ '^[0-9]+$'
-                          THEN CAST(TRIM(CAST(semana AS TEXT)) AS INTEGER)
-                          ELSE 0
-                        END
-                      ) < %s
+                      AND {cond_finde.replace('semana_int', expr_semana)}
                     """,
                     (semana_num,),
                 )
 
             # 4. Eliminar límites de dotación programada/teórica de semanas anteriores (<)
             cursor.execute(
-                """
+                f"""
                 DELETE FROM dotacion_teorica_horarios
                 WHERE semana_inicio IS NOT NULL
-                  AND (
-                    CASE
-                      WHEN TRIM(CAST(semana_inicio AS TEXT)) ~ '^[0-9]+$'
-                      THEN CAST(TRIM(CAST(semana_inicio AS TEXT)) AS INTEGER)
-                      ELSE 0
-                    END
-                  ) < %s
+                  AND {cond_finde.replace('semana_int', expr_semana_inicio)}
                 """,
                 (semana_num,),
             )

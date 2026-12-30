@@ -36,7 +36,7 @@ class ModeloHGoloFindeWeb:
             return resultado
 
         except Exception as e:
-            if hasattr(self.conexion_db, 'rollback'):
+            if hasattr(self.conexion_db, 'rollback'): 
                 self.conexion_db.rollback()
             print(f"Error al obtener operarios para fin de semana en Supabase: {e}")
             return []
