@@ -7,6 +7,139 @@
     <link rel="icon" type="image/x-icon" href="/static/icono.ico">
     <link rel="stylesheet" href="/archivos/hchocovista.css">
     <script src="/archivos/relojespera.js" defer></script>
+    <style>
+        .fila-operario {
+            flex-wrap: wrap;
+        }
+        .chk-horario-especial {
+            width: 16px !important;
+            min-width: 16px !important;
+            height: 16px !important;
+            flex: 0 0 auto !important;
+            padding: 0 !important;
+            margin: 0 2px !important;
+            cursor: pointer;
+            accent-color: #004080;
+        }
+        .badge-horario-especial {
+            flex: 0 0 100%;
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-top: 3px;
+            padding: 2px 8px;
+            background-color: #fff3cd;
+            border: 1px solid #f0c36d;
+            border-radius: 4px;
+            font-size: 8.5pt;
+            color: #7a4f01;
+        }
+        .badge-horario-especial.activo {
+            display: flex;
+        }
+        .btn-editar-especial {
+            background: transparent;
+            border: 1px solid #c99a2e;
+            border-radius: 3px;
+            color: #7a4f01;
+            font-size: 8pt;
+            padding: 1px 6px;
+            cursor: pointer;
+        }
+        .btn-editar-especial:hover {
+            background-color: #ffe69c;
+        }
+
+        /* Modal horario puntual */
+        .modal-horario-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+        }
+        .modal-horario-overlay.abierto {
+            display: flex;
+        }
+        .modal-horario-panel {
+            background: #ffffff;
+            border: 1px solid #b8cce4;
+            border-radius: 8px;
+            width: 340px;
+            max-width: 92vw;
+            padding: 16px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+            font-family: inherit;
+        }
+        .modal-horario-panel h4 {
+            margin: 0 0 4px 0;
+            color: #004080;
+            font-size: 11.5pt;
+        }
+        .modal-horario-sub {
+            margin: 0 0 12px 0;
+            font-size: 9pt;
+            color: #555;
+        }
+        .presets-horario {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+        .btn-preset-horario {
+            padding: 5px 6px;
+            font-size: 8.5pt;
+            border: 1px solid #9ab6d8;
+            background: #eef4fb;
+            color: #003366;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        .btn-preset-horario:hover {
+            background: #d8e7f8;
+        }
+        .inputs-horario-manual {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .inputs-horario-manual label {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            font-size: 8.5pt;
+            font-weight: 600;
+            color: #333;
+            gap: 3px;
+        }
+        .inputs-horario-manual input[type="time"] {
+            padding: 4px 6px;
+            border: 1px solid #9ab6d8;
+            border-radius: 4px;
+            font-size: 10pt;
+        }
+        .preview-duracion {
+            font-size: 9pt;
+            color: #004080;
+            font-weight: 600;
+            margin-bottom: 14px;
+            text-align: center;
+            background: #f4f8fc;
+            padding: 5px;
+            border-radius: 4px;
+        }
+        .modal-horario-acciones {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+    </style>
 </head>
 <body>
 
@@ -30,10 +163,46 @@
 
     <div id="gridContenedor" class="grid-sectores"></div>
 
+    <!-- Panel modal para horario puntual -->
+    <div id="modalHorarioOverlay" class="modal-horario-overlay" onclick="if(event.target===this) cancelarHorarioEspecial()">
+        <div class="modal-horario-panel">
+            <h4>Horario puntual del operario</h4>
+            <p id="modalHorarioSub" class="modal-horario-sub"></p>
+
+            <div class="presets-horario">
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('06:00', '18:00')">06:00 a 18:00 (12h)</button>
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('18:00', '06:00')">18:00 a 06:00 (12h)</button>
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('10:00', '22:00')">10:00 a 22:00 (12h)</button>
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('14:00', '02:00')">14:00 a 02:00 (12h)</button>
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('02:00', '14:00')">02:00 a 14:00 (12h)</button>
+                <button type="button" class="btn-preset-horario" onclick="aplicarPresetHorario('22:00', '10:00')">22:00 a 10:00 (12h)</button>
+            </div>
+
+            <div class="inputs-horario-manual">
+                <label>
+                    Desde
+                    <input type="time" id="inputHoraDesde" onchange="actualizarPreviewDuracion()">
+                </label>
+                <label>
+                    Hasta
+                    <input type="time" id="inputHoraHasta" onchange="actualizarPreviewDuracion()">
+                </label>
+            </div>
+
+            <div id="previewDuracion" class="preview-duracion">Duración: -</div>
+
+            <div class="modal-horario-acciones">
+                <button type="button" class="btn-accion" style="background-color: #e0e0e0; color: #333;" onclick="cancelarHorarioEspecial()">Cancelar</button>
+                <button type="button" class="btn-accion" onclick="confirmarHorarioEspecial()">Aplicar horario</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let datosGlobales = {};
         let semanaActualGlobal = "";
         let semanaDelSistema = "";
+        let filaEnEdicion = null;
 
         async function init() {
             const params = new URLSearchParams(window.location.search);
@@ -90,6 +259,75 @@
             }
 
             window.location.href = `/hchocofinde?semana=${semanaAUsar}`;
+        }
+
+        function parsearRangoHorario(texto) {
+            const m = String(texto || "").match(/(\d{1,2}:\d{2})\s*(?:a|-)\s*(\d{1,2}:\d{2})/i);
+            if (!m) return null;
+            const norm = h => {
+                const [hh, mm] = h.split(':');
+                return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`;
+            };
+            return { desde: norm(m[1]), hasta: norm(m[2]) };
+        }
+
+        function aMinutos(hhmm) {
+            const [h, m] = hhmm.split(':').map(Number);
+            return h * 60 + m;
+        }
+
+        function calcularHorasTexto(desde, hasta) {
+            if (!desde || !hasta) return "-";
+            let diff = aMinutos(hasta) - aMinutos(desde);
+            if (diff <= 0) diff += 24 * 60;
+            const hs = diff / 60;
+            return Number.isInteger(hs) ? `${hs} hs` : `${hs.toFixed(1).replace('.', ',')} hs`;
+        }
+
+        function resolverTurnoContenedor(sector, horario) {
+            if (document.getElementById(`filas_${sector}_${horario}`)) {
+                return { turno: horario, esEspecial: false };
+            }
+
+            const secObj = (datosGlobales.sectores || []).find(s => s.sector === sector);
+            if (!secObj || !secObj.turnos || secObj.turnos.length === 0) {
+                return null;
+            }
+
+            const parsed = parsearRangoHorario(horario);
+            if (parsed) {
+                // 1. Coincide por hora de inicio (ej: 06:00 a 18:00 -> 06:00 a 14:00)
+                const porInicio = secObj.turnos.find(t => {
+                    const pt = parsearRangoHorario(t);
+                    return pt && pt.desde === parsed.desde;
+                });
+                if (porInicio) return { turno: porInicio, esEspecial: true };
+
+                // 2. Coincide por hora de fin (ej: 18:00 a 06:00 -> 22:00 a 06:00)
+                const porFin = secObj.turnos.find(t => {
+                    const pt = parsearRangoHorario(t);
+                    return pt && pt.hasta === parsed.hasta;
+                });
+                if (porFin) return { turno: porFin, esEspecial: true };
+
+                // 3. Turno con hora de inicio más cercana
+                let mejorTurno = secObj.turnos[0];
+                let menorDist = Infinity;
+                const mIni = aMinutos(parsed.desde);
+                secObj.turnos.forEach(t => {
+                    const pt = parsearRangoHorario(t);
+                    if (!pt) return;
+                    const d = Math.abs(aMinutos(pt.desde) - mIni);
+                    const dist = Math.min(d, 1440 - d);
+                    if (dist < menorDist) {
+                        menorDist = dist;
+                        mejorTurno = t;
+                    }
+                });
+                return { turno: mejorTurno, esEspecial: true };
+            }
+
+            return { turno: secObj.turnos[0], esEspecial: true };
         }
 
         async function cargarDatos(semanaSolicitada = null) {
@@ -162,7 +400,10 @@
             if (datosGlobales.asignados) {
                 datosGlobales.asignados.forEach(([id_val, operario, horario, sector]) => {
                     if (sector && horario) {
-                        agregarFila(sector, horario, id_val, operario);
+                        const destino = resolverTurnoContenedor(sector, horario);
+                        if (destino) {
+                            agregarFila(sector, destino.turno, id_val, operario, destino.esEspecial ? horario : "");
+                        }
                     }
                 });
             }
@@ -184,10 +425,93 @@
                 return;
             }
 
-            agregarFila(sector, turno, "", "");
+            agregarFila(sector, turno, "", "", "");
         }
 
-        function agregarFila(sector, turno, idVal = "", operarioVal = "") {
+        function actualizarBadgeFila(filaDiv) {
+            const horarioEsp = (filaDiv.dataset.horarioEspecial || "").trim();
+            const badge = filaDiv.querySelector('.badge-horario-especial');
+            const textoSpan = filaDiv.querySelector('.texto-horario-especial');
+            const chk = filaDiv.querySelector('.chk-horario-especial');
+
+            if (horarioEsp) {
+                const parsed = parsearRangoHorario(horarioEsp);
+                const dur = parsed ? ` (${calcularHorasTexto(parsed.desde, parsed.hasta)})` : "";
+                textoSpan.textContent = `Horario puntual: ${horarioEsp}${dur}`;
+                badge.classList.add('activo');
+                chk.checked = true;
+            } else {
+                textoSpan.textContent = "";
+                badge.classList.remove('activo');
+                chk.checked = false;
+            }
+        }
+
+        function abrirModalHorarioEspecial(filaDiv) {
+            filaEnEdicion = filaDiv;
+
+            const opNombre = filaDiv.querySelector('select').value || "Operario sin seleccionar";
+            const turnoBase = filaDiv.dataset.turnoBase || "";
+            const horarioActual = (filaDiv.dataset.horarioEspecial || "").trim();
+
+            document.getElementById('modalHorarioSub').textContent = `${opNombre} · Turno sector: ${turnoBase}`;
+
+            const parsed = parsearRangoHorario(horarioActual || turnoBase);
+            document.getElementById('inputHoraDesde').value = parsed ? parsed.desde : "06:00";
+            document.getElementById('inputHoraHasta').value = parsed ? parsed.hasta : "18:00";
+            actualizarPreviewDuracion();
+
+            document.getElementById('modalHorarioOverlay').classList.add('abierto');
+        }
+
+        function aplicarPresetHorario(desde, hasta) {
+            document.getElementById('inputHoraDesde').value = desde;
+            document.getElementById('inputHoraHasta').value = hasta;
+            actualizarPreviewDuracion();
+        }
+
+        function actualizarPreviewDuracion() {
+            const desde = document.getElementById('inputHoraDesde').value;
+            const hasta = document.getElementById('inputHoraHasta').value;
+            const el = document.getElementById('previewDuracion');
+            if (desde && hasta && desde !== hasta) {
+                el.textContent = `${desde} a ${hasta} (${calcularHorasTexto(desde, hasta)})`;
+            } else {
+                el.textContent = "Seleccione hora de inicio y fin";
+            }
+        }
+
+        function confirmarHorarioEspecial() {
+            if (!filaEnEdicion) return;
+            const desde = document.getElementById('inputHoraDesde').value;
+            const hasta = document.getElementById('inputHoraHasta').value;
+
+            if (!desde || !hasta || desde === hasta) {
+                alert("Ingresá una hora de inicio y fin válidas.");
+                return;
+            }
+
+            const turnoBase = (filaEnEdicion.dataset.turnoBase || "").trim();
+            const nuevoHorario = `${desde} a ${hasta}`;
+
+            // Si coincide exactamente con el turno normal del sector, no hace falta marcar excepción
+            filaEnEdicion.dataset.horarioEspecial = (nuevoHorario === turnoBase) ? "" : nuevoHorario;
+            actualizarBadgeFila(filaEnEdicion);
+
+            document.getElementById('modalHorarioOverlay').classList.remove('abierto');
+            filaEnEdicion = null;
+        }
+
+        function cancelarHorarioEspecial() {
+            if (filaEnEdicion) {
+                // Restaura el check según si ya tenía horario especial guardado o no
+                actualizarBadgeFila(filaEnEdicion);
+            }
+            document.getElementById('modalHorarioOverlay').classList.remove('abierto');
+            filaEnEdicion = null;
+        }
+
+        function agregarFila(sector, turno, idVal = "", operarioVal = "", horarioEspecial = "") {
             const container = document.getElementById(`filas_${sector}_${turno}`);
             if (!container) return;
 
@@ -198,9 +522,12 @@
 
             const filaDiv = document.createElement('div');
             filaDiv.className = "fila-operario";
+            filaDiv.dataset.turnoBase = turno;
+            filaDiv.dataset.horarioEspecial = (horarioEspecial || "").trim();
 
             const inputId = document.createElement('input');
             inputId.type = "text";
+            inputId.className = "input-id";
             inputId.value = idVal;
             inputId.readOnly = true;
 
@@ -237,12 +564,39 @@
                 actualizarOpcionesSelects();
             };
 
+            const chkEspecial = document.createElement('input');
+            chkEspecial.type = "checkbox";
+            chkEspecial.className = "chk-horario-especial";
+            chkEspecial.title = "Asignar horario puntual (ej. 12 hs)";
+            chkEspecial.onchange = () => {
+                if (chkEspecial.checked) {
+                    abrirModalHorarioEspecial(filaDiv);
+                } else {
+                    filaDiv.dataset.horarioEspecial = "";
+                    actualizarBadgeFila(filaDiv);
+                }
+            };
+
+            const badgeDiv = document.createElement('div');
+            badgeDiv.className = "badge-horario-especial";
+            const textoSpan = document.createElement('span');
+            textoSpan.className = "texto-horario-especial";
+            const btnEdit = document.createElement('button');
+            btnEdit.type = "button";
+            btnEdit.className = "btn-editar-especial";
+            btnEdit.textContent = "Editar";
+            btnEdit.onclick = () => abrirModalHorarioEspecial(filaDiv);
+            badgeDiv.appendChild(textoSpan);
+            badgeDiv.appendChild(btnEdit);
+
             filaDiv.appendChild(inputId);
             filaDiv.appendChild(selectOp);
             filaDiv.appendChild(btnDel);
+            filaDiv.appendChild(chkEspecial);
+            filaDiv.appendChild(badgeDiv);
 
             container.appendChild(filaDiv);
-
+            actualizarBadgeFila(filaDiv);
             actualizarOpcionesSelects();
 
             if (nombreFinal) {
@@ -322,11 +676,16 @@
                         turno = turnoText.split('|')[0].replace('Turno:', '').trim();
                     }
 
+
+                    
                     box.querySelectorAll('.fila-operario').forEach(fila => {
-                        const idVal = fila.querySelector('input').value;
+                        const idVal = fila.querySelector('.input-id').value;
                         const opNombre = fila.querySelector('select').value;
+                        const horarioEspecial = (fila.dataset.horarioEspecial || "").trim();
+                        const horarioFinal = horarioEspecial || turno;
+
                         if (idVal && opNombre) {
-                            registros.push([parseInt(idVal), opNombre, turno, sector]);
+                            registros.push([parseInt(idVal), opNombre, horarioFinal, sector]);
                         }
                     });
                 });
